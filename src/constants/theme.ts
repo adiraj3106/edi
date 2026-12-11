@@ -1,106 +1,110 @@
-// ═══════════════════════════════════════════════════════════════════════════════
-// AgriGuard — Design Tokens
-// Earthy enterprise palette: deep forest green, warm wheat/amber,
-// muted charcoal/slate, off-white.
-// ═══════════════════════════════════════════════════════════════════════════════
-
-/** Semantic color tokens mapped to the AgriGuard visual identity */
 export const COLORS = {
-  // ── Primary: Deep Forest Green ──
-  forest: {
-    900: '#0B2619',
-    800: '#123D29',
-    700: '#1A5438',
-    600: '#227148',
-    500: '#2A8E58',
-    400: '#4DAE78',
-    300: '#7ACA9B',
-    200: '#A8E0BF',
-    100: '#D5F0DF',
-    50:  '#EBF8F0',
+  wine: {
+    900: '#35121C',
+    800: '#4C1B28',
+    700: '#642434',
+    600: '#7C2D3E',
+    500: '#9E3A4D',
+    400: '#C06878',
+    300: '#D6939F',
+    200: '#E8BFC6',
+    100: '#F5E1E5',
+    50:  '#FCF5F6',
   },
 
-  // ── Accent: Warm Wheat / Amber ──
-  wheat: {
-    900: '#5C3D0E',
-    800: '#7A5213',
-    700: '#996819',
-    600: '#B87E1F',
-    500: '#D69425',
-    400: '#E0AD50',
-    300: '#E8C47E',
-    200: '#F0DBAC',
-    100: '#F8EDDA',
-    50:  '#FCF6EC',
+  sage: {
+    900: '#1B241A',
+    800: '#2A3728',
+    700: '#3A4B36',
+    600: '#4A6044',
+    500: '#5B7553',
+    400: '#7FA076',
+    300: '#A3BB9C',
+    200: '#C5D5C0',
+    100: '#E2EAE0',
+    50:  '#F3F6F2',
   },
 
-  // ── Neutral: Charcoal / Slate ──
-  slate: {
-    950: '#0F1215',
-    900: '#1A1F25',
-    800: '#272E36',
-    700: '#343D47',
-    600: '#414C58',
-    500: '#5A6774',
-    400: '#7A8894',
-    300: '#9EAAB4',
-    200: '#C2CBD3',
-    100: '#E1E6EB',
-    50:  '#F3F5F7',
+  amber: {
+    900: '#40280E',
+    800: '#5F3B15',
+    700: '#7F4F1C',
+    600: '#A06523',
+    500: '#C17C2A',
+    400: '#D49A42',
+    300: '#E4B66E',
+    200: '#F0D2A1',
+    100: '#F8E9D0',
+    50:  '#FDF7EE',
   },
 
-  // ── Surface / Background ──
+  terra: {
+    900: '#3B1510',
+    800: '#582019',
+    700: '#782B21',
+    600: '#983629',
+    500: '#B84233',
+    400: '#C45A49',
+    300: '#D17D6F',
+    200: '#E5ABA1',
+    100: '#F3D5D0',
+    50:  '#FBF0EE',
+  },
+
+  cream: {
+    900: '#2D2926',
+    800: '#453F3A',
+    700: '#6B635B',
+    600: '#9A9186',
+    500: '#B8B0A4',
+    400: '#D5CEC3',
+    300: '#E8E2D9',
+    200: '#F3EDE4',
+    100: '#FBF8F3',
+    50:  '#FEFDFB',
+  },
+
   surface: {
-    primary:   '#F7F5F0',  // warm off-white
-    secondary: '#EFEDE7',  // slightly darker off-white
-    elevated:  '#FFFFFF',  // card / panel surfaces
-    dark:      '#1A1F25',  // dark mode primary
-    darkElevated: '#272E36', // dark mode card
+    primary:      '#F6F8F5',
+    secondary:    '#EFF2EE',
+    elevated:     '#FFFFFF',
+    dark:         '#202822',
+    darkElevated: '#453F3A',
   },
 
-  // ── Semantic: Risk Tiers ──
   risk: {
-    safe:        '#2A8E58',
-    safeBg:      '#D5F0DF',
-    review:      '#D69425',
-    reviewBg:    '#F8EDDA',
-    investigate: '#C0392B',
-    investigateBg: '#FADBD8',
+    safe:          '#5B7553',
+    safeBg:        '#E2EAE0',
+    review:        '#C17C2A',
+    reviewBg:      '#F8E9D0',
+    investigate:   '#B84233',
+    investigateBg: '#F3D5D0',
   },
 
-  // ── Semantic: Anomaly Severity ──
   severity: {
-    low:      '#5A6774',
-    medium:   '#D69425',
-    high:     '#E67E22',
-    critical: '#C0392B',
+    low:      '#6B635B',
+    medium:   '#C17C2A',
+    high:     '#D49A42',
+    critical: '#B84233',
   },
 
-  // ── Semantic: Anomaly Pillars ──
   pillar: {
-    gnn: '#2A8E58',  // network / graph — forest green
-    nlp: '#0984E3',  // text analysis — blue
-    cv:  '#E17055',  // computer vision — terracotta
+    gnn: '#40845A',
   },
 } as const;
 
-/** Tier-to-label mapping */
 export const TIER_LABELS = {
   safe: 'Safe',
   review: 'Review',
   investigate: 'Investigate',
 } as const;
 
-/** Tier composite score thresholds */
 export const TIER_THRESHOLDS = {
   safe: { min: 0.0, max: 0.39 },
   review: { min: 0.40, max: 0.69 },
   investigate: { min: 0.70, max: 1.0 },
 } as const;
 
-/** Pillar display labels */
 export const PILLAR_LABELS = {
   gnn: 'Network / GNN',
-  nlp: 'Text / NLP',
-  cv: 'Image / CV',
 } as const;

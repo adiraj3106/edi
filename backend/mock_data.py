@@ -7,6 +7,7 @@ import os
 import sys
 import pandas as pd
 from typing import Dict, Any, List, Set, Optional
+from datetime import date, timedelta
 
 try:
     from schemas import NetworkGraph, NetworkNode, NetworkEdge
@@ -24,11 +25,31 @@ POSSIBLE_DIRS = [
 
 DATA_DIR = next((d for d in POSSIBLE_DIRS if os.path.exists(os.path.join(d, "claims.csv"))), POSSIBLE_DIRS[0])
 
+# Location names are deterministic demo talukas selected within each producer district.
+DEMO_TALUKAS = {
+    "Akola": ["Akot", "Balapur", "Murtijapur", "Patur"],
+    "Beed": ["Georai", "Ashti", "Parli", "Ambajogai"],
+    "Jalna": ["Ambad", "Bhokardan", "Partur", "Badnapur"],
+    "Latur": ["Udgir", "Ausa", "Nilanga", "Ahmedpur"],
+    "Nashik": ["Niphad", "Sinnar", "Dindori", "Yeola"],
+    "Pune": ["Baramati", "Shirur", "Junnar", "Indapur", "Daund"],
+    "Sangli": ["Miraj", "Tasgaon", "Vita", "Jat"],
+    "Satara": ["Karad", "Wai", "Phaltan", "Patan"],
+    "Solapur": ["Pandharpur", "Barshi", "Akkalkot", "Karmala"],
+    "Yavatmal": ["Pusad", "Darwha", "Umarkhed", "Digras"],
+}
+
+def demo_taluka(district: str, farmer_id: str) -> str:
+    options = DEMO_TALUKAS.get(district, ["Rural Taluka"])
+    suffix = int("".join(ch for ch in farmer_id if ch.isdigit()) or "0")
+    return options[suffix % len(options)]
+
 # Load CSV files at startup
 claims_path = os.path.join(DATA_DIR, "claims.csv")
 farmers_path = os.path.join(DATA_DIR, "farmers.csv")
 assessors_path = os.path.join(DATA_DIR, "assessors.csv")
 claim_scores_path = os.path.join(DATA_DIR, "claim_scores.csv")
+claim_proofs_path = os.path.join(DATA_DIR, "claim_proofs.csv")
 graph_edges_path = os.path.join(DATA_DIR, "graph_edges.csv")
 graph_nodes_path = os.path.join(DATA_DIR, "graph_nodes.csv")
 
@@ -38,6 +59,10 @@ farmers_dict: Dict[str, str] = (
     dict(zip(farmers_df["farmer_id"].astype(str), farmers_df["name"].astype(str)))
     if not farmers_df.empty
     else {}
+)
+farmer_details: Dict[str, Dict[str, Any]] = (
+    {str(row["farmer_id"]): row.to_dict() for _, row in farmers_df.iterrows()}
+    if not farmers_df.empty else {}
 )
 farmer_to_family: Dict[str, str] = {}
 family_to_farmers: Dict[str, List[str]] = {}
@@ -58,6 +83,10 @@ assessors_dict: Dict[str, str] = (
     else {}
 )
 
+# Weather-zone metadata is part of the bundled synthetic demo dataset.
+zones_path = os.path.join(DATA_DIR, "weather_zones.csv")
+zones_df = pd.read_csv(zones_path) if os.path.exists(zones_path) else pd.DataFrame()
+zones_dict = {str(row["zone_id"]): row.to_dict() for _, row in zones_df.iterrows()} if not zones_df.empty else {}
 # 3. Claim scores mapping
 scores_dict: Dict[str, Dict[str, Any]] = {}
 if os.path.exists(claim_scores_path):
@@ -68,6 +97,23 @@ if os.path.exists(claim_scores_path):
             "risk_score": float(s_row.get("risk_score", 50.0)),
             "triage_tier": str(s_row.get("triage_tier", "review")),
             "graph_note": str(s_row.get("graph_note", "Standard graph topology.")),
+        }
+
+# 3b. Symbolic proof traces mapping
+proofs_dict: Dict[str, Dict[str, Any]] = {}
+if os.path.exists(claim_proofs_path):
+    proofs_df = pd.read_csv(claim_proofs_path)
+    for _, p_row in proofs_df.iterrows():
+        cid = str(p_row["claim_id"])
+        trace_str = str(p_row.get("proof_trace", ""))
+        rules_str = str(p_row.get("rules_fired", ""))
+        trace_list = [step.strip() for step in trace_str.split(" | ") if step.strip()] if trace_str else []
+        rules_list = [r.strip() for r in rules_str.split(";") if r.strip()] if rules_str else []
+        proofs_dict[cid] = {
+            "proof_trace": trace_list,
+            "rules_fired": rules_list,
+            "risk_flag": int(p_row.get("risk_flag", 0)),
+            "split": str(p_row.get("split", "train")),
         }
 
 # 4. Graph nodes and edges for network construction
@@ -111,6 +157,7 @@ for _, c_row in claims_df.iterrows():
     payout = float(c_row["claimed_payout_amount"])
 
     farmer_name = farmers_dict.get(fid, fid)
+    farmer_info = farmer_details.get(fid, {})
     assessor_name = assessors_dict.get(aid, aid)
 
     score_info = scores_dict.get(cid, {})
@@ -118,13 +165,24 @@ for _, c_row in claims_df.iterrows():
     triage_tier = str(score_info.get("triage_tier", "review"))
     graph_note = str(score_info.get("graph_note", f"Claim evaluated for {farmer_name}."))
 
+    proof_info = proofs_dict.get(cid, {})
+    proof_trace = proof_info.get("proof_trace", [])
+    rules_fired = proof_info.get("rules_fired", [])
+    risk_flag = proof_info.get("risk_flag", 0)
+
     claim_record = {
         "claim_id": cid,
         "farmer_name": farmer_name,
         "assessor_name": assessor_name,
         "crop_type": crop,
+        "claimed_damage_pct": float(c_row.get("claimed_damage_pct", 0.0)),
+        "insured_acres": float(farmer_info.get("land_holding_acres", 0.0)),
+        "taluka": demo_taluka(str(farmer_info.get("district", "")), fid),
+        "district": str(farmer_info.get("district", "")),
+        "peril_type": str(zones_dict.get(zid, {}).get("event_type", "Weather event")),
+        "zone_severity": float(zones_dict.get(zid, {}).get("severity_index", 0.0)),
         "claimed_payout_amount": payout,
-        "claim_date": "2025-10-01",  # Fixed placeholder date per specification
+        "claim_date": (date(2024, 6, 1) + timedelta(days=(int(cid[1:]) * 17) % 210)).isoformat(),
         "risk_score": risk_score,
         "triage_tier": triage_tier,
         "farmer_id": fid,
@@ -132,10 +190,17 @@ for _, c_row in claims_df.iterrows():
         "zone_id": zid,
         "explainability": {
             "graph_note": graph_note,
-            "text_note": "Not yet implemented",
-            "image_note": "Not yet implemented",
         },
+        "proof_trace": proof_trace,
+        "rules_fired": rules_fired,
+        "risk_flag": risk_flag,
+        "policy_number": f"PMFBY-MH-2024-25-{cid}",
+        "inspection_date": "",
+        "crop_year": 2024,
+        "policy_value": payout / max(float(c_row.get("claimed_damage_pct", 0.0)) / 100.0, 0.2),
+        "gnn_available": os.path.exists(os.path.join(DATA_DIR, "pipeline_metrics.json")),
     }
+    claim_record["inspection_date"] = (date.fromisoformat(claim_record["claim_date"]) + timedelta(days=7 + (int(cid[1:]) % 8))).isoformat()
     # Note: is_fraud is NEVER included in claim_record or exposed
     MOCK_CLAIMS_RAW.append(claim_record)
 
@@ -144,6 +209,191 @@ for _, c_row in claims_df.iterrows():
     claims_by_zone.setdefault(zid, []).append(cid)
 
 CLAIMS_MAP: Dict[str, Dict[str, Any]] = {c["claim_id"]: c for c in MOCK_CLAIMS_RAW}
+
+
+def clear_active_dataset() -> None:
+    """Start the API with an empty portfolio; uploads populate it for this session."""
+    global DATA_DIR, farmers_df, assessors_df, zones_df, claims_df
+
+    DATA_DIR = ""
+    farmers_df = pd.DataFrame()
+    assessors_df = pd.DataFrame()
+    zones_df = pd.DataFrame()
+    claims_df = pd.DataFrame()
+    for mapping in (
+        farmers_dict, farmer_details, farmer_to_family, family_to_farmers,
+        assessors_dict, zones_dict, scores_dict, proofs_dict, graph_nodes_dict,
+        claims_by_farmer, claims_by_assessor, claims_by_zone, CLAIMS_MAP,
+    ):
+        mapping.clear()
+    graph_edges_list.clear()
+    MOCK_CLAIMS_RAW.clear()
+
+
+def activate_dataset(data_dir: str) -> None:
+    """Replace the in-memory portfolio after a dataset has been analyzed."""
+    global DATA_DIR, farmers_df, farmers_dict, farmer_details
+    global farmer_to_family, family_to_farmers, assessors_df, assessors_dict
+    global zones_df, zones_dict, scores_dict, proofs_dict, graph_nodes_dict
+    global graph_edges_list, claims_by_farmer, claims_by_assessor, claims_by_zone
+
+    data_dir = os.path.abspath(data_dir)
+
+    def value_or(value: Any, default: Any = "") -> Any:
+        return default if pd.isna(value) or str(value).strip() == "" else value
+    claims_file = os.path.join(data_dir, "claims.csv")
+    farmers_file = os.path.join(data_dir, "farmers.csv")
+    assessors_file = os.path.join(data_dir, "assessors.csv")
+    zones_file = os.path.join(data_dir, "weather_zones.csv")
+    scores_file = os.path.join(data_dir, "claim_scores.csv")
+    proofs_file = os.path.join(data_dir, "claim_proofs.csv")
+
+    next_claims = pd.read_csv(claims_file, dtype={"claim_id": str, "farmer_id": str, "assessor_id": str, "zone_id": str})
+    next_farmers_df = pd.read_csv(farmers_file, dtype={"farmer_id": str})
+    next_assessors_df = pd.read_csv(assessors_file, dtype={"assessor_id": str})
+    next_zones_df = pd.read_csv(zones_file, dtype={"zone_id": str})
+    scores_df = pd.read_csv(scores_file, dtype={"claim_id": str})
+    proofs_df = pd.read_csv(proofs_file, dtype={"claim_id": str}) if os.path.exists(proofs_file) else pd.DataFrame()
+    claim_ids = set(next_claims.claim_id.astype(str))
+    if set(scores_df.claim_id.astype(str)) != claim_ids:
+        raise ValueError("Generated score IDs do not match the uploaded claim IDs")
+    if not proofs_df.empty and not set(proofs_df.claim_id.astype(str)).issubset(claim_ids):
+        raise ValueError("Generated proof file contains claim IDs absent from the uploaded claims")
+
+    next_farmers_dict = dict(zip(next_farmers_df.farmer_id.astype(str), next_farmers_df.name.astype(str)))
+    next_farmer_details = {str(row.farmer_id): row._asdict() for row in next_farmers_df.itertuples(index=False)}
+    next_farmer_to_family = {}
+    next_family_to_farmers = {}
+    if "family_group_id" in next_farmers_df.columns:
+        for row in next_farmers_df.itertuples(index=False):
+            fid = str(row.farmer_id)
+            family_id = str(value_or(getattr(row, "family_group_id", ""))).strip()
+            if family_id and family_id.lower() != "nan":
+                next_farmer_to_family[fid] = family_id
+                next_family_to_farmers.setdefault(family_id, []).append(fid)
+
+    next_assessors_dict = dict(zip(next_assessors_df.assessor_id.astype(str), next_assessors_df.name.astype(str)))
+    next_zones_dict = {str(row.zone_id): row._asdict() for row in next_zones_df.itertuples(index=False)}
+    next_scores_dict = {
+        str(row.claim_id): {
+            "risk_score": float(row.risk_score),
+            "gnn_risk_score": float(getattr(row, "gnn_risk_score", row.risk_score)),
+            "nlp_risk_score": None if pd.isna(getattr(row, "nlp_risk_score", None)) else float(row.nlp_risk_score),
+            "cv_risk_score": None if pd.isna(getattr(row, "cv_risk_score", None)) else float(row.cv_risk_score),
+            "triage_tier": str(row.triage_tier),
+            "graph_note": str(getattr(row, "graph_note", "Graph score generated by the trained model.")),
+        }
+        for row in scores_df.itertuples(index=False)
+    }
+
+    next_proofs_dict = {}
+    if not proofs_df.empty:
+        for row in proofs_df.itertuples(index=False):
+            trace_value = str(value_or(getattr(row, "proof_trace", "")))
+            rules_value = str(value_or(getattr(row, "rules_fired", "")))
+            next_proofs_dict[str(row.claim_id)] = {
+                "proof_trace": [step.strip() for step in trace_value.split(" | ") if step.strip()],
+                "rules_fired": [rule.strip() for rule in rules_value.split(";") if rule.strip()],
+                "risk_flag": int(value_or(getattr(row, "risk_flag", 0), 0)),
+                "split": str(getattr(row, "split", "")),
+            }
+
+    next_graph_nodes_dict = {}
+    next_graph_edges_list = []
+    nodes_file = os.path.join(data_dir, "graph_nodes.csv")
+    edges_file = os.path.join(data_dir, "graph_edges.csv")
+    if os.path.exists(nodes_file):
+        for row in pd.read_csv(nodes_file).itertuples(index=False):
+            next_graph_nodes_dict[str(row.node_id)] = {
+                "type": str(getattr(row, "type", "")),
+                "name": str(getattr(row, "name", "")),
+                "event": str(getattr(row, "event", "") or ""),
+            }
+    if os.path.exists(edges_file):
+        for row in pd.read_csv(edges_file).itertuples(index=False):
+            next_graph_edges_list.append({
+                "source": str(row.source), "target": str(row.target),
+                "weight": min(1.0, max(0.0, float(getattr(row, "weight", 1.0)))),
+                "relation": str(getattr(row, "relation", "connected_to")),
+            })
+
+    next_claims_by_farmer = {}
+    next_claims_by_assessor = {}
+    next_claims_by_zone = {}
+    next_records = []
+    base_date = date(2024, 6, 1)
+    for row_index, row in enumerate(next_claims.to_dict(orient="records")):
+        cid = str(row["claim_id"])
+        fid, aid, zid = str(row["farmer_id"]), str(row["assessor_id"]), str(row["zone_id"])
+        farmer = next_farmer_details.get(fid, {})
+        zone = next_zones_dict.get(zid, {})
+        score = next_scores_dict[cid]
+        proof = next_proofs_dict.get(cid, {})
+        payout = float(row["claimed_payout_amount"])
+        damage = float(row["claimed_damage_pct"])
+        reported = str(value_or(row.get("claim_date"), (base_date + timedelta(days=(row_index * 17) % 210)).isoformat()))
+        try:
+            date.fromisoformat(reported)
+        except ValueError:
+            reported = (base_date + timedelta(days=(row_index * 17) % 210)).isoformat()
+        inspection = str(value_or(row.get("inspection_date"), (
+            date.fromisoformat(reported) + timedelta(days=7 + row_index % 8)
+        ).isoformat()))
+        next_records.append({
+            "claim_id": cid,
+            "farmer_name": next_farmers_dict.get(fid, fid),
+            "assessor_name": next_assessors_dict.get(aid, aid),
+            "crop_type": str(row["crop_type"]),
+            "claimed_damage_pct": damage,
+            "insured_acres": float(farmer.get("land_holding_acres", 0.0)),
+            "taluka": str(value_or(farmer.get("village"), demo_taluka(str(farmer.get("district", "")), fid))),
+            "district": str(farmer.get("district", "")),
+            "peril_type": str(zone.get("event_type", "Weather event")),
+            "zone_severity": float(zone.get("severity_index", 0.0)),
+            "claimed_payout_amount": payout,
+            "claim_date": reported,
+            "risk_score": score["risk_score"],
+            "gnn_risk_score": score["gnn_risk_score"],
+            "nlp_risk_score": score["nlp_risk_score"],
+            "cv_risk_score": score["cv_risk_score"],
+            "triage_tier": score["triage_tier"],
+            "farmer_id": fid,
+            "assessor_id": aid,
+            "zone_id": zid,
+            "explainability": {"graph_note": score["graph_note"]},
+            "proof_trace": proof.get("proof_trace", []),
+            "rules_fired": proof.get("rules_fired", []),
+            "risk_flag": proof.get("risk_flag", 0),
+            "policy_number": str(value_or(row.get("policy_number"), f"PMFBY-MH-2024-25-{cid}")),
+            "inspection_date": inspection,
+            "crop_year": int(value_or(row.get("crop_year"), 2024)),
+            "policy_value": float(value_or(row.get("policy_value"), payout / max(damage / 100.0, 0.2))),
+            "gnn_available": True,
+        })
+        next_claims_by_farmer.setdefault(fid, []).append(cid)
+        next_claims_by_assessor.setdefault(aid, []).append(cid)
+        next_claims_by_zone.setdefault(zid, []).append(cid)
+
+    DATA_DIR = data_dir
+    farmers_df = next_farmers_df
+    assessors_df = next_assessors_df
+    zones_df = next_zones_df
+    farmers_dict = next_farmers_dict
+    farmer_details = next_farmer_details
+    farmer_to_family = next_farmer_to_family
+    family_to_farmers = next_family_to_farmers
+    assessors_dict = next_assessors_dict
+    zones_dict = next_zones_dict
+    scores_dict = next_scores_dict
+    proofs_dict = next_proofs_dict
+    graph_nodes_dict = next_graph_nodes_dict
+    graph_edges_list = next_graph_edges_list
+    claims_by_farmer = next_claims_by_farmer
+    claims_by_assessor = next_claims_by_assessor
+    claims_by_zone = next_claims_by_zone
+    MOCK_CLAIMS_RAW[:] = next_records
+    CLAIMS_MAP.clear()
+    CLAIMS_MAP.update({record["claim_id"]: record for record in next_records})
 
 
 def generate_claim_network(claim_data: Dict[str, Any]) -> NetworkGraph:

@@ -11,9 +11,11 @@ import {
   RotateCcw,
   Eye,
   Loader2,
+  Pin as PinIcon,
+  X,
 } from 'lucide-react';
 
-const API_BASE_URL = 'http://localhost:8000';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
 /**
  * Deterministic string hash for position seeding (no Math.random)
@@ -113,6 +115,14 @@ export function NetworkGraphPanel({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<any>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedFarmerId, setSelectedFarmerId] = useState<string | null>(null);
+  const [pinnedFarmerIds, setPinnedFarmerIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('agriguard-pinned-farmers') || '[]');
+    } catch {
+      return [];
+    }
+  });
 
   // Viewport zoom & pan
   const [showAnomalousOnly, setShowAnomalousOnly] = useState(false);
@@ -131,6 +141,7 @@ export function NetworkGraphPanel({
 
     let isMounted = true;
     setIsLoading(true);
+    setNetworkGraph(null);
 
     fetch(`${API_BASE_URL}/claims/${claimId}/network`)
       .then((res) => {
@@ -160,6 +171,30 @@ export function NetworkGraphPanel({
   // Claim at the center, farmer/assessor/zone in an inner ring,
   // other claims in an outer ring, positions seeded from node IDs, NO Math.random.
   const activeGraph = propGraph ?? networkGraph;
+  const portfolioClaims = claimsContext?.state?.claims ?? [];
+  const selectedFarmerClaims = useMemo(
+    () => portfolioClaims.filter((claim: any) => claim.metadata.farmerId === selectedFarmerId),
+    [portfolioClaims, selectedFarmerId]
+  );
+  const selectedFarmer = selectedFarmerClaims[0]?.metadata;
+
+  useEffect(() => {
+    if (!selectedFarmerId) return;
+    const hasCropImageClaim = selectedFarmerClaims.some((claim: any) => ['rice', 'maize'].includes(String(claim.metadata.cropType).toLowerCase()));
+    if (hasCropImageClaim) {
+      setPinnedFarmerIds((current) => current.includes(selectedFarmerId) ? current : [...current, selectedFarmerId]);
+    }
+  }, [selectedFarmerId, selectedFarmerClaims]);
+
+  useEffect(() => {
+    localStorage.setItem('agriguard-pinned-farmers', JSON.stringify(pinnedFarmerIds));
+  }, [pinnedFarmerIds]);
+
+  const toggleFarmerPin = (farmerId: string) => {
+    setPinnedFarmerIds((current) => current.includes(farmerId)
+      ? current.filter((id) => id !== farmerId)
+      : [...current, farmerId]);
+  };
 
   const { nodes, edges, nodePositions } = useMemo(() => {
     if (!activeGraph || !activeGraph.nodes || activeGraph.nodes.length === 0) {
@@ -338,14 +373,14 @@ export function NetworkGraphPanel({
   // ── 3. EMPTY & LOADING INITIAL STATES ─────────────────────────────────
   if (!activeGraph && isLoading) {
     return (
-      <div className="flex h-full min-h-[500px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] dark:border-[#334155] bg-[#F8FAFC]/60 dark:bg-[#0F172A]/40 p-8 text-center shadow-inner">
-        <div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-2xl border border-forest-600/30 bg-forest-500/10 p-4">
-          <Loader2 className="h-10 w-10 text-forest-600 animate-spin" />
+      <div className="flex h-full min-h-[500px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-app-line bg-app-canvas p-8 text-center shadow-inner">
+        <div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-2xl border border-app-primary bg-app-primary-fill p-4">
+          <Loader2 className="h-10 w-10 text-app-primary animate-spin" />
         </div>
-        <h3 className="font-serif text-lg font-bold text-[#0F172A] dark:text-white mb-2">
+        <h3 className="font-heading text-lg font-bold text-app-ink mb-2">
           Loading Network Topology...
         </h3>
-        <p className="max-w-md text-sm text-[#64748B] dark:text-[#94A3B8] font-sans leading-relaxed mb-4">
+        <p className="max-w-md text-sm text-app-muted font-sans leading-relaxed mb-4">
           Fetching claim relationship network from AgriGuard backend...
         </p>
       </div>
@@ -354,17 +389,17 @@ export function NetworkGraphPanel({
 
   if (!activeGraph || nodes.length === 0) {
     return (
-      <div className="flex h-full min-h-[500px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] dark:border-[#334155] bg-[#F8FAFC]/60 dark:bg-[#0F172A]/40 p-8 text-center shadow-inner">
-        <div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-2xl border border-forest-600/30 bg-forest-500/10 p-4">
-          <Network className="h-10 w-10 text-forest-600 animate-pulse" />
+      <div className="flex h-full min-h-[500px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-app-line bg-app-canvas p-8 text-center shadow-inner">
+        <div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-2xl border border-app-primary bg-app-primary-fill p-4">
+          <Network className="h-10 w-10 text-app-primary animate-pulse" />
         </div>
-        <h3 className="font-serif text-lg font-bold text-[#0F172A] dark:text-white mb-2">
+        <h3 className="font-heading text-lg font-bold text-app-ink mb-2">
           Network Topology Analyzer
         </h3>
-        <p className="max-w-md text-sm text-[#64748B] dark:text-[#94A3B8] font-sans leading-relaxed mb-4">
+        <p className="max-w-md text-sm text-app-muted font-sans leading-relaxed mb-4">
           Select a claim from the ledger to inspect graph topology, shared adjuster connections, and collusion subgraphs.
         </p>
-        <div className="flex items-center gap-2 rounded-lg bg-white dark:bg-[#1E293B] px-3.5 py-2 text-xs font-mono text-[#475569] dark:text-[#CBD5E1] border border-[#CBD5E1] dark:border-[#334155] shadow-sm">
+        <div className="flex items-center gap-2 rounded-lg bg-app-panel px-3.5 py-2 text-xs font-mono text-app-muted border border-app-line shadow-sm">
           <span>Awaiting claim network data...</span>
         </div>
       </div>
@@ -374,25 +409,25 @@ export function NetworkGraphPanel({
   const hoveredNode = nodes.find((n: any) => n.id === hoveredNodeId);
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#0F172A] text-white rounded-xl border border-[#1E293B] shadow-2xl overflow-hidden font-sans select-none relative">
+    <div className="flex flex-col h-full w-full bg-app-canvas text-app-ink rounded-xl border border-app-line shadow-sm overflow-hidden font-sans select-none relative">
       
       {/* ── TOP GRAPH CONTROL BAR ─────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E293B] bg-[#1E293B]/80 px-4 py-3 z-10 backdrop-blur-md">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-app-line bg-app-panel px-4 py-3 z-10">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-forest-600/20 text-forest-500 border border-forest-600/30">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-app-primary-soft text-app-primary border border-app-primary">
             <Network className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="font-serif text-sm font-bold text-white flex items-center gap-2">
-              Graph Topology & Collusion Network
+            <h3 className="font-heading text-sm font-bold text-app-ink flex items-center gap-2">
+              Graph Topology &amp; Collusion Network
               {isLoading && (
-                <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-forest-600/20 text-forest-300 border border-forest-600/40 text-[10px] font-mono animate-pulse">
-                  <span className="h-1.5 w-1.5 rounded-full bg-forest-400 animate-ping inline-block" />
+                <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-app-review-soft text-app-review border border-app-review text-[10px] font-mono animate-pulse">
+                  <span className="h-1.5 w-1.5 rounded-full bg-app-review animate-ping inline-block" />
                   Loading...
                 </span>
               )}
             </h3>
-            <p className="text-[11px] text-[#94A3B8] font-mono">
+            <p className="text-[11px] text-app-muted font-mono">
               {nodes.length} Nodes • {edges.length} Edges • Claim: {claimId || 'N/A'}
             </p>
           </div>
@@ -404,8 +439,8 @@ export function NetworkGraphPanel({
             onClick={() => setShowAnomalousOnly(!showAnomalousOnly)}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium border transition-all ${
               showAnomalousOnly
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 shadow-sm'
-                : 'bg-[#0F172A] text-[#94A3B8] border-[#334155] hover:text-white'
+                ? 'bg-app-investigate-soft text-app-investigate border-app-investigate shadow-sm'
+                : 'bg-app-canvas text-app-muted border-app-line hover:text-app-ink'
             }`}
           >
             <AlertTriangle className="h-3.5 w-3.5" />
@@ -416,32 +451,32 @@ export function NetworkGraphPanel({
             onClick={() => setShowLabels(!showLabels)}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium border transition-all ${
               showLabels
-                ? 'bg-forest-600/20 text-forest-300 border-forest-600/40'
-                : 'bg-[#0F172A] text-[#94A3B8] border-[#334155] hover:text-white'
+                ? 'bg-app-primary-soft text-app-primary border-app-primary'
+                : 'bg-app-canvas text-app-muted border-app-line hover:text-app-ink'
             }`}
           >
             <Eye className="h-3.5 w-3.5" />
             <span>Labels</span>
           </button>
 
-          <div className="flex items-center border border-[#334155] rounded-lg bg-[#0F172A] p-0.5">
+          <div className="flex items-center border border-app-line rounded-lg bg-app-canvas p-0.5">
             <button
               onClick={() => setZoomLevel((z) => Math.min(2, z + 0.15))}
-              className="p-1 text-[#94A3B8] hover:text-white rounded transition-colors"
+              className="p-1 text-app-muted hover:text-app-ink rounded transition-colors"
               title="Zoom In"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={() => setZoomLevel((z) => Math.max(0.6, z - 0.15))}
-              className="p-1 text-[#94A3B8] hover:text-white rounded transition-colors"
+              className="p-1 text-app-muted hover:text-app-ink rounded transition-colors"
               title="Zoom Out"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={resetView}
-              className="p-1 text-[#94A3B8] hover:text-white rounded transition-colors border-l border-[#334155]"
+              className="p-1 text-app-muted hover:text-app-ink rounded transition-colors border-l border-app-line"
               title="Reset View"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -452,16 +487,17 @@ export function NetworkGraphPanel({
 
       {/* ── CANVAS VIEWPORT & INTERACTIVE SVG TOPOLOGY ───────────────────── */}
       <div
-        className="relative flex-1 w-full min-h-[460px] bg-[#090D16] overflow-hidden cursor-grab active:cursor-grabbing"
+        className="relative flex-1 w-full min-h-[460px] overflow-hidden cursor-grab active:cursor-grabbing"
+        style={{ backgroundColor: 'var(--ag-page)' }}
         onMouseDown={handleStartPan}
         onMouseMove={handleMouseMoveCanvas}
         onMouseUp={handleMouseUpCanvas}
       >
         {/* Background Grid Pattern */}
-        <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-20">
+        <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-30">
           <defs>
             <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-              <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#334155" strokeWidth="0.5" />
+              <path d="M 40 0 L 0 0 0 40" fill="none" stroke="var(--ag-border)" strokeWidth="0.5" />
             </pattern>
           </defs>
           <rect width="100%" height="100%" fill="url(#grid)" />
@@ -496,9 +532,9 @@ export function NetworkGraphPanel({
                       y1={sourcePos.y}
                       x2={targetPos.x}
                       y2={targetPos.y}
-                      stroke="#EF4444"
+                      stroke="var(--ag-investigate)"
                       strokeWidth={isHighlighted ? 6 : 4}
-                      strokeOpacity="0.4"
+                      strokeOpacity="0.3"
                     />
                   )}
 
@@ -510,10 +546,10 @@ export function NetworkGraphPanel({
                     y2={targetPos.y}
                     stroke={
                       edge.isAnomalous
-                        ? '#EF4444'
+                        ? 'var(--ag-investigate)'
                         : isHighlighted
-                        ? '#2A8E58'
-                        : '#334155'
+                        ? 'var(--ag-primary)'
+                        : 'var(--ag-border)'
                     }
                     strokeWidth={edge.isAnomalous ? 2.5 : isHighlighted ? 2.5 : 1.5}
                     strokeDasharray={edge.isAnomalous ? '6,4' : 'none'}
@@ -535,15 +571,15 @@ export function NetworkGraphPanel({
                         width="64"
                         height="18"
                         rx="4"
-                        fill="#0F172A"
-                        stroke={edge.isAnomalous ? '#EF4444' : '#334155'}
+                        fill="var(--ag-panel)"
+                        stroke={edge.isAnomalous ? 'var(--ag-investigate)' : 'var(--ag-border)'}
                         strokeWidth="1"
                       />
                       <text
                         x="0"
                         y="2"
                         textAnchor="middle"
-                        fill={edge.isAnomalous ? '#FCA5A5' : '#94A3B8'}
+                        fill={edge.isAnomalous ? 'var(--ag-investigate)' : 'var(--ag-muted)'}
                         fontSize="9"
                         fontFamily="monospace"
                         fontWeight="bold"
@@ -563,34 +599,34 @@ export function NetworkGraphPanel({
               const isHovered = hoveredNodeId === node.id;
               const isAssessorHub = node.kind === 'assessor' || node.type === 'assessor';
 
-              // Theme palette matching entity type
-              let fillBg = '#1E293B';
-              let strokeColor = '#64748B';
-              let iconColor = '#94A3B8';
+              // Theme palette matching entity type — warm editorial colors
+              let fillBg = 'var(--ag-panel)';
+              let strokeColor = 'var(--ag-border)';
+              let iconColor = 'var(--ag-muted)';
 
               const nodeKind = node.kind || node.type;
               switch (nodeKind) {
                 case 'claim':
                   const isHighRisk = node.riskTier === 'investigate' || (typeof node.risk_score === 'number' && node.risk_score >= 70);
-                  fillBg = isHighRisk ? '#451A03' : '#0B2619';
-                  strokeColor = isHighRisk ? '#EF4444' : '#2A8E58';
-                  iconColor = isHighRisk ? '#FCA5A5' : '#A7F3D0';
+                  fillBg = 'var(--ag-panel)';
+                  strokeColor = isHighRisk ? 'var(--ag-investigate)' : 'var(--ag-safe)';
+                  iconColor = isHighRisk ? 'var(--ag-investigate)' : 'var(--ag-safe)';
                   break;
                 case 'farmer':
-                  fillBg = '#14532D';
-                  strokeColor = '#22C55E';
-                  iconColor = '#86EFAC';
+                  fillBg = 'var(--ag-panel-soft)';
+                  strokeColor = 'var(--ag-safe)';
+                  iconColor = 'var(--ag-safe)';
                   break;
                 case 'assessor':
-                  fillBg = '#78350F';
-                  strokeColor = '#F59E0B';
-                  iconColor = '#FDE68A';
+                  fillBg = 'var(--ag-panel-soft)';
+                  strokeColor = 'var(--ag-review)';
+                  iconColor = 'var(--ag-review)';
                   break;
                 case 'zone':
                 case 'farmland':
-                  fillBg = '#365314';
-                  strokeColor = '#84CC16';
-                  iconColor = '#D9F99D';
+                  fillBg = 'var(--ag-panel-soft)';
+                  strokeColor = 'var(--ag-safe)';
+                  iconColor = 'var(--ag-safe)';
                   break;
               }
 
@@ -606,15 +642,18 @@ export function NetworkGraphPanel({
                     if ((node.kind === 'claim' || node.type === 'claim') && selectClaim) {
                       selectClaim(node.id);
                     }
+                    if (node.kind === 'farmer' || node.type === 'farmer') {
+                      setSelectedFarmerId(node.id);
+                    }
                   }}
-                  className="cursor-pointer transition-transform hover:scale-110"
+                  className="cursor-pointer"
                 >
                   {/* Outer Pulsing Glow for High Risk / Assessor Hub */}
                   {(isAssessorHub || isSelected || isHovered) && (
                     <circle
                       r={isAssessorHub ? 32 : 28}
                       fill="none"
-                      stroke={isAssessorHub ? '#F59E0B' : strokeColor}
+                      stroke={isAssessorHub ? 'var(--ag-review)' : strokeColor}
                       strokeWidth="2"
                       strokeOpacity="0.4"
                     />
@@ -624,7 +663,7 @@ export function NetworkGraphPanel({
                   <circle
                     r={isSelected ? 24 : 20}
                     fill={fillBg}
-                    stroke={isHovered ? '#FFFFFF' : strokeColor}
+                    stroke={isHovered ? 'var(--ag-ink)' : strokeColor}
                     strokeWidth={isSelected ? 3 : 2}
                     className="shadow-lg transition-all"
                   />
@@ -636,6 +675,12 @@ export function NetworkGraphPanel({
                     {(nodeKind === 'assessor') && <AlertTriangle className="h-4 w-4" style={{ color: iconColor }} />}
                     {(nodeKind === 'zone' || nodeKind === 'farmland') && <MapPin className="h-4 w-4" style={{ color: iconColor }} />}
                   </g>
+                  {nodeKind === 'farmer' && pinnedFarmerIds.includes(node.id) && (
+                    <g transform="translate(13, -20)" className="pointer-events-none">
+                      <circle r="8" fill="var(--ag-primary)" />
+                      <PinIcon x={-4} y={-4} width={8} height={8} color="var(--ag-panel)" />
+                    </g>
+                  )}
 
                   {/* Node Label Below */}
                   {showLabels && (
@@ -646,16 +691,16 @@ export function NetworkGraphPanel({
                         width="96"
                         height="18"
                         rx="4"
-                        fill="#0F172A"
-                        fillOpacity="0.9"
-                        stroke={strokeColor}
+                        fill="var(--ag-panel)"
+                        fillOpacity="0.95"
+                        stroke="var(--ag-border)"
                         strokeWidth="0.8"
                       />
                       <text
                         x="0"
                         y="2"
                         textAnchor="middle"
-                        fill="#F8FAFC"
+                        fill="var(--ag-ink)"
                         fontSize="10"
                         fontFamily="sans-serif"
                         fontWeight="600"
@@ -673,61 +718,96 @@ export function NetworkGraphPanel({
 
         {/* ── DYNAMIC HOVER TOOLTIP IN OVERLAY ──────────────────────────────── */}
         {hoveredNode && (
-          <div className="absolute bottom-4 left-4 z-20 max-w-xs rounded-xl border border-[#334155] bg-[#1E293B]/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-md space-y-2 pointer-events-none">
-            <div className="flex items-center justify-between border-b border-[#334155] pb-2">
-              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#A78BFA]">
+          <div className="absolute bottom-4 left-4 z-20 max-w-xs rounded-xl border border-app-line bg-app-panel p-3.5 text-xs text-app-ink shadow-lg space-y-2 pointer-events-none">
+            <div className="flex items-center justify-between border-b border-app-line pb-2">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-app-primary">
                 {formatNodeKind(hoveredNode.kind || hoveredNode.type)}
               </span>
               {hoveredNode.riskTier && (
-                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${hoveredNode.riskTier === 'investigate' ? 'bg-red-500/20 text-red-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${hoveredNode.riskTier === 'investigate' ? 'bg-app-investigate-soft text-app-investigate' : 'bg-app-safe-soft text-app-safe'}`}>
                   {hoveredNode.riskTier}
                 </span>
               )}
             </div>
 
-            <div className="font-semibold text-sm text-white">
+            <div className="font-semibold text-sm text-app-ink">
               {hoveredNode.label}
             </div>
 
-            <div className="text-[11px] text-[#94A3B8] font-mono space-y-1">
-              <div>ID: <span className="text-white">{hoveredNode.id}</span></div>
+            <div className="text-[11px] text-app-muted font-mono space-y-1">
+              <div>ID: <span className="text-app-ink">{hoveredNode.id}</span></div>
               {hoveredNode.risk_score !== null && hoveredNode.risk_score !== undefined && (
-                <div>Risk Score: <span className="text-amber-400 font-bold">{formatRiskPercent(hoveredNode.risk_score)}</span></div>
+                <div>Risk Score: <span className="text-app-review font-bold">{formatRiskPercent(hoveredNode.risk_score)}</span></div>
               )}
               {hoveredNode.communityClusterId && (
-                <div>Community Cluster: <span className="text-forest-400">{hoveredNode.communityClusterId}</span></div>
+                <div>Community Cluster: <span className="text-app-safe">{hoveredNode.communityClusterId}</span></div>
               )}
             </div>
           </div>
         )}
+
+        {selectedFarmerId && (
+          <section className="absolute inset-3 z-30 flex flex-col overflow-hidden rounded-2xl border border-app-line bg-app-panel text-app-ink shadow-2xl" aria-label="Farmer profile">
+            <header className="flex items-start justify-between gap-3 border-b border-app-line px-4 py-4">
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-app-muted">Farmer profile</p>
+                <h3 className="mt-1 truncate font-heading text-lg font-semibold">{selectedFarmer?.farmerName || selectedFarmerId}</h3>
+                <p className="mt-0.5 truncate font-mono text-[10px] text-app-muted">{selectedFarmerId}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button type="button" onClick={() => toggleFarmerPin(selectedFarmerId)} className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] font-medium ${pinnedFarmerIds.includes(selectedFarmerId) ? 'border-app-primary bg-app-primary-soft text-app-primary' : 'border-app-line text-app-muted hover:bg-app-panel-soft hover:text-app-ink'}`} aria-label={pinnedFarmerIds.includes(selectedFarmerId) ? 'Unpin farmer' : 'Pin farmer'}>
+                  <PinIcon size={13} />{pinnedFarmerIds.includes(selectedFarmerId) ? 'Pinned' : 'Pin farmer'}
+                </button>
+                <button type="button" onClick={() => setSelectedFarmerId(null)} className="rounded-lg border border-app-line p-2 text-app-muted hover:bg-app-panel-soft hover:text-app-ink" aria-label="Close farmer profile"><X size={16} /></button>
+              </div>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-xl border border-app-line bg-app-canvas p-3"><p className="text-[10px] uppercase tracking-wide text-app-muted">District</p><p className="mt-1 text-sm font-medium">{selectedFarmer?.parcel?.district || '—'}</p></div>
+                    <div className="rounded-xl border border-app-line bg-app-canvas p-3"><p className="text-[10px] uppercase tracking-wide text-app-muted">Land holding</p><p className="mt-1 text-sm font-medium">{selectedFarmer?.parcel?.insuredAcres ?? '—'} acres</p></div>
+                    <div className="rounded-xl border border-app-line bg-app-canvas p-3"><p className="text-[10px] uppercase tracking-wide text-app-muted">Linked claims</p><p className="mt-1 text-sm font-medium">{selectedFarmerClaims.length}</p></div>
+                    <div className="rounded-xl border border-app-line bg-app-canvas p-3"><p className="text-[10px] uppercase tracking-wide text-app-muted">Crops</p><p className="mt-1 truncate text-sm font-medium">{[...new Set(selectedFarmerClaims.map((claim: any) => claim.metadata.cropType))].join(', ') || '—'}</p></div>
+                  </div>
+                  <div className="rounded-xl border border-app-line bg-app-canvas p-3">
+                    <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-app-muted">Related claims</p>
+                    <div className="max-h-44 space-y-1 overflow-y-auto">
+                      {selectedFarmerClaims.map((claim: any) => <button key={claim.metadata.claimId} type="button" onClick={() => selectClaim?.(claim.metadata.claimId)} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-app-panel-soft"><span className="font-mono">{claim.metadata.claimId}</span><span className="truncate text-app-muted">{claim.metadata.cropType}</span></button>)}
+                      {!selectedFarmerClaims.length && <p className="text-xs text-app-muted">No claims for this farmer in the current view.</p>}
+                    </div>
+                  </div>
+              </div>
+            </div>
+          </section>
+        )}
       </div>
 
       {/* ── BOTTOM LEGEND FOOTER ─────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1E293B] bg-[#1E293B]/80 px-4 py-2.5 text-xs font-mono text-[#94A3B8]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-app-line bg-app-canvas px-4 py-2.5 text-xs font-mono text-app-muted">
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-full bg-[#14532D] border border-[#22C55E]" />
+            <span className="h-3 w-3 rounded-full bg-app-canvas border-2 border-app-safe" />
             <span>Producer</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-full bg-[#78350F] border border-[#F59E0B]" />
+            <span className="h-3 w-3 rounded-full bg-app-canvas border-2 border-app-review" />
             <span>Adjuster Hub</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-full bg-[#0B2619] border border-[#2A8E58]" />
+            <span className="h-3 w-3 rounded-full bg-app-panel border-2 border-app-safe" />
             <span>Claim Entity</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-full bg-[#365314] border border-[#84CC16]" />
+            <span className="h-3 w-3 rounded-full bg-app-canvas border-2 border-app-safe" />
             <span>PMFBY Zone / Parcel</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-5 bg-red-500 rounded animate-pulse" />
-            <span className="text-red-400 font-bold">Flagged Collusion Link</span>
+            <span className="h-2.5 w-5 bg-app-investigate rounded animate-pulse" />
+            <span className="text-app-investigate font-bold">Flagged Collusion Link</span>
           </div>
         </div>
 
-        <div className="text-[11px] text-[#64748B]">
+        <div className="text-[11px] text-app-muted">
           Drag nodes to rearrange • Click claim node to inspect
         </div>
       </div>

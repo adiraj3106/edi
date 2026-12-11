@@ -70,7 +70,7 @@ export type NetworkEdgeKind =
 export type AnomalySeverity = 'low' | 'medium' | 'high' | 'critical';
 
 /** Source pillar of an anomaly detection */
-export type AnomalyPillar = 'gnn' | 'nlp' | 'cv';
+export type AnomalyPillar = 'gnn';
 
 
 // ─── Geographic & Temporal ──────────────────────────────────────────────────
@@ -83,14 +83,13 @@ export interface GeoCoordinate {
 }
 
 export interface ParcelBoundary {
-  /** Taluka identifier */
-  countyFips: string;
+  /** District name */
+  district: string;
+  taluka: string;
   /** District / State abbreviation (e.g. "MH") */
   stateAbbrev: string;
   /** PMFBY Land parcel identifier */
   cluTractId: string;
-  /** Centroid of the insured parcel */
-  centroid: GeoCoordinate;
   /** Approximate acreage of the insured parcel */
   insuredAcres: number;
 }
@@ -101,14 +100,15 @@ export interface ParcelBoundary {
 export interface ClaimMetadata {
   /** Internal AgriGuard claim identifier (format: "AG-YYMM-XXXXX") */
   claimId: string;
-  /** USDA RMA policy number */
+  /** Synthetic PMFBY-style policy reference */
   policyNumber: string;
   /** Type of crop insurance product */
   policyType: PolicyType;
-  /** Total liability / policy value in USD */
-  policyValueUsd: number;
-  /** Claimed indemnity amount in USD */
-  claimAmountUsd: number;
+  /** Illustrative coverage estimate in INR */
+  policyValueInr: number;
+  /** Claimed indemnity amount in INR */
+  claimAmountInr: number;
+  claimedDamagePct: number;
   /** Farmer / producer entity ID */
   farmerId: string;
   /** Full legal name of the insured producer */
@@ -137,10 +137,10 @@ export interface ClaimMetadata {
 export interface RiskPillarScore {
   /** Raw score from 0.0 to 1.0 produced by the pillar model */
   raw: number;
-  /** Normalized weighted contribution to composite score (0.0–1.0) */
-  weightedContribution: number;
-  /** Weight applied to this pillar in the fusion model (sums to 1.0 across pillars) */
-  fusionWeight: number;
+  /** Normalized weighted contribution to composite score, when supplied by the model. */
+  weightedContribution?: number;
+  /** Weight applied by a model with an explicit linear fusion weight. */
+  fusionWeight?: number;
 }
 
 export interface RiskScore {
@@ -150,12 +150,9 @@ export interface RiskScore {
    *  safe: 0.00–0.39 | review: 0.40–0.69 | investigate: 0.70–1.00 */
   tier: RiskTier;
   /** Confidence of the composite model (0.0 – 1.0) */
-  confidence: number;
   /** Per-pillar breakdown */
   pillars: {
     gnn: RiskPillarScore;
-    nlp: RiskPillarScore;
-    cv: RiskPillarScore;
   };
 }
 
@@ -183,52 +180,8 @@ export interface GnnAnomaly {
   communityClusterId: string;
 }
 
-/** NLP / Text-mismatch anomalies */
-export interface NlpAnomaly {
-  pillar: 'nlp';
-  severity: AnomalySeverity;
-  title: string;
-  description: string;
-  /** Cosine similarity between satellite-derived vegetation report and adjuster narrative (0.0–1.0) */
-  satelliteNarrativeSimilarity: number;
-  /** Key contradicting phrases extracted from the adjuster report */
-  adjusterContradictions: string[];
-  /** Key phrases extracted from the satellite / remote-sensing vegetation index report */
-  satelliteKeyPhrases: string[];
-  /** Named-entity mismatches (e.g., peril type in narrative differs from formal claim filing) */
-  entityMismatches: Array<{
-    field: string;
-    claimValue: string;
-    narrativeValue: string;
-  }>;
-  /** Sentiment polarity of the adjuster narrative (-1.0 to 1.0; overly neutral or positive narratives on severe losses are flagged) */
-  narrativeSentiment: number;
-}
-
-/** CV / Image-mismatch anomalies */
-export interface CvAnomaly {
-  pillar: 'cv';
-  severity: AnomalySeverity;
-  title: string;
-  description: string;
-  /** Whether EXIF metadata was stripped or altered on submitted crop damage photos */
-  exifMetadataAltered: boolean;
-  /** Discrepancy between photo EXIF GPS coordinates and the insured parcel centroid (km) */
-  gpsDiscrepancyKm: number;
-  /** Discrepancy between photo EXIF timestamp and the reported loss event date (hours) */
-  timestampDiscrepancyHours: number;
-  /** Error-Level Analysis (ELA) score indicating pixel-level manipulation likelihood (0.0–1.0) */
-  elaManipulationScore: number;
-  /** Number of submitted images flagged as potentially reused from a prior claim */
-  reusedImageCount: number;
-  /** Total images submitted for this claim */
-  totalImagesSubmitted: number;
-  /** Whether the damage pattern in imagery is consistent with the claimed peril type */
-  damagePatternConsistent: boolean;
-}
-
 /** Union type for any single anomaly finding */
-export type AnomalyFinding = GnnAnomaly | NlpAnomaly | CvAnomaly;
+export type AnomalyFinding = GnnAnomaly;
 
 
 // ─── Fused Claim Entity ─────────────────────────────────────────────────────
@@ -237,7 +190,15 @@ export type AnomalyFinding = GnnAnomaly | NlpAnomaly | CvAnomaly;
 export interface AgriGuardClaim {
   metadata: ClaimMetadata;
   riskScore: RiskScore;
+  /** Raw model scores (0–100); null means that claim has no input for that modality. */
+  modelScores?: { gnn: number; nlp: number | null; cv: number | null };
   anomalies: AnomalyFinding[];
+  /** Sequential logical deduction steps from the symbolic inference engine */
+  proofTrace: string[];
+  /** Rules of inference that fired for this claim */
+  rulesFired: string[];
+  /** Symbolic logic risk flag (0 or 1) */
+  riskFlag?: number;
   /** ISO 8601 timestamp when the risk analysis pipeline last processed this claim */
   lastAnalyzedAt: string;
   /** Analyst-assigned investigation notes (empty if none yet) */
@@ -288,7 +249,7 @@ export interface NetworkGraph {
 export type SortField =
   | 'claimId'
   | 'composite'
-  | 'claimAmountUsd'
+  | 'claimAmountInr'
   | 'lossReportDate'
   | 'cropType'
   | 'tier';

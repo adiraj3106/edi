@@ -1,8 +1,7 @@
+import { useEffect, useState } from 'react';
 import { useClaims } from '../context/ClaimsContext';
 import {
   Network,
-  FileText,
-  Camera,
   AlertTriangle,
   CheckCircle2,
   MapPin,
@@ -15,10 +14,21 @@ import {
   Pin,
   X,
   ShieldCheck,
-  Globe,
   Info,
-  Cpu
+  Image as ImageIcon,
 } from 'lucide-react';
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
+type CropHealthReference = {
+  crop_type: string;
+  risk_score: number;
+  status: string;
+  condition: string;
+  confidence: number;
+  image_url: string;
+  assignment_note: string;
+};
 
 /**
  * Formats a raw number as INR currency.
@@ -32,7 +42,6 @@ function formatInr(amount: any) {
   }).format(amount);
 }
 
-
 /**
  * Formats decimal score (0.0 - 1.0) as percentage string.
  */
@@ -43,110 +52,104 @@ function formatPercent(value: any) {
 
 /**
  * ClaimDetailView — AgriGuard Deep-Dive Detail Inspector
- * Dissects fraud explainability across GNN, NLP, and CV tri-pillar models.
+ * Presents claim network findings alongside the symbolic inference logical proof.
  */
-export interface ClaimDetailViewProps {
-  claim?: any;
-  onClose?: () => void;
-}
+export function ClaimDetailView() {
+  const { state, selectClaim, togglePinClaim, setInvestigatorNotes } = useClaims();
+  const selectedClaim = state.claims.find((c) => c.metadata.claimId === state.selectedClaimId);
+  const [cropHealthReference, setCropHealthReference] = useState<CropHealthReference | null>(null);
+  const [cropHealthLoading, setCropHealthLoading] = useState(false);
+  const [cropHealthError, setCropHealthError] = useState('');
 
-export function ClaimDetailView({ claim: propClaim, onClose }: ClaimDetailViewProps = {}) {
-  const claimsContext = useClaims();
-  
-  // Support both context-driven state and direct prop usage
-  const selectedClaim = propClaim ?? claimsContext?.selectedClaim;
-  const togglePinClaim = claimsContext?.togglePinClaim;
-  const setInvestigatorNotes = claimsContext?.setInvestigatorNotes;
-  const selectClaim = claimsContext?.selectClaim;
+  useEffect(() => {
+    const claimId = selectedClaim?.metadata.claimId;
+    const crop = selectedClaim?.metadata.cropType?.toLowerCase();
+    setCropHealthReference(null);
+    setCropHealthError('');
+    if (!claimId || (crop !== 'rice' && crop !== 'maize')) {
+      setCropHealthLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setCropHealthLoading(true);
+    fetch(`${API_BASE_URL}/claims/${encodeURIComponent(claimId)}/crop-health`, { signal: controller.signal })
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.detail || `Could not load crop reference image (${response.status}).`);
+        return body as CropHealthReference;
+      })
+      .then(setCropHealthReference)
+      .catch((error) => {
+        if (error.name !== 'AbortError') setCropHealthError(error instanceof Error ? error.message : 'Could not load crop reference image.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setCropHealthLoading(false); });
+    return () => controller.abort();
+  }, [selectedClaim?.metadata.claimId, selectedClaim?.metadata.cropType]);
 
   const handleClose = () => {
-    if (onClose) {
-      onClose();
-    } else if (selectClaim) {
-      selectClaim(null);
-    }
+    selectClaim(null);
   };
 
-  // ── 1. EMPTY STATE PLACEHOLDER ───────────────────────────────────────────
   if (!selectedClaim) {
     return (
-      <div className="flex h-full min-h-[520px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB]/70 dark:border-[#374151] dark:bg-[#111827]/40 p-8 text-center shadow-inner transition-all">
-        <div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-2xl border border-forest-600/30 bg-forest-100 dark:bg-forest-900/40 p-4 shadow-lg shadow-forest-900/5 dark:border-forest-600/40">
-          <ShieldAlert className="h-10 w-10 text-forest-600 dark:text-forest-400 animate-pulse" />
-          <div className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-forest-600 text-white shadow-md border-2 border-white dark:border-[#111827]">
-            <Activity className="h-3.5 w-3.5" />
-          </div>
+      <div className="flex flex-col items-center justify-center h-full w-full bg-app-panel text-app-ink p-8 text-center rounded-xl border border-app-line shadow-sm select-none">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-app-safe-soft text-app-safe mb-4">
+          <Network className="h-7 w-7" />
         </div>
-
-        <h3 className="font-serif text-lg font-bold tracking-tight text-[#111827] dark:text-[#F3F4F6] mb-1.5">
-          Risk Anomaly Deep-Dive Inspector
+        <h3 className="font-heading text-lg font-bold tracking-tight text-app-ink">
+          No Claim Selected
         </h3>
-        
-        <p className="max-w-md text-sm text-[#4B5563] dark:text-[#9CA3AF] leading-relaxed font-sans mb-6">
-          Select a claim from the ledger to inspect risk anomalies
+        <p className="text-xs text-app-muted mt-1.5 max-w-sm">
+          Select an agricultural insurance claim from the triage ledger to inspect its model evidence and network topology.
         </p>
 
-        <div className="flex flex-col sm:flex-row items-center gap-3">
-          <div className="flex items-center gap-2 rounded-lg bg-white dark:bg-[#1F2937] px-3.5 py-2 text-xs font-mono text-[#374151] dark:text-[#D1D5DB] border border-[#E5E7EB] dark:border-[#374151] shadow-sm">
-            <span>Awaiting claim selection from active ledger...</span>
+        <div className="mt-6 flex items-center gap-3">
+          <div className="flex items-center gap-2 rounded-lg bg-app-panel px-3.5 py-2 text-xs text-app-muted border border-app-line shadow-sm">
+            <span>Awaiting claim selection from active ledger…</span>
           </div>
         </div>
 
-        <div className="mt-8 grid grid-cols-3 gap-3 w-full max-w-lg text-left">
-          <div className="p-3 rounded-lg bg-white/60 dark:bg-[#1F2937]/50 border border-[#E5E7EB] dark:border-[#374151]">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-forest-600 dark:text-forest-400 uppercase font-mono">
-              <Network className="h-3.5 w-3.5" /> GNN Network
+        <div className="mt-8 grid grid-cols-1 gap-3 w-full max-w-md text-left">
+          <div className="p-3.5 rounded-lg bg-app-panel border border-app-line">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-app-safe uppercase tracking-wider">
+              <Network className="h-3.5 w-3.5" /> Claim Network Topology
             </div>
-            <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF] mt-1">Graph links & shared adjuster hubs</p>
-          </div>
-          <div className="p-3 rounded-lg bg-white/60 dark:bg-[#1F2937]/50 border border-[#E5E7EB] dark:border-[#374151]">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0984E3] uppercase font-mono">
-              <FileText className="h-3.5 w-3.5" /> NLP Telemetry
-            </div>
-            <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF] mt-1">Satellite NDVI vs narrative similarity</p>
-          </div>
-          <div className="p-3 rounded-lg bg-white/60 dark:bg-[#1F2937]/50 border border-[#E5E7EB] dark:border-[#374151]">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#E17055] uppercase font-mono">
-              <Camera className="h-3.5 w-3.5" /> CV Imagery
-            </div>
-            <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF] mt-1">EXIF metadata & ELA tampering detection</p>
+            <p className="text-[11px] text-app-subtle mt-1">HeteroGraphSAGE relational links & shared adjuster hubs</p>
           </div>
         </div>
       </div>
     );
   }
 
-  const { metadata, riskScore, anomalies, investigatorNotes, isPinned, lastAnalyzedAt } = selectedClaim;
+  const { metadata, riskScore, anomalies, modelScores, investigatorNotes, isPinned, lastAnalyzedAt } = selectedClaim;
 
-  // Extract pillar anomalies
+  // Extract GNN anomaly finding
   const gnnAnomaly = anomalies?.find((a: any) => a.pillar === 'gnn');
-  const nlpAnomaly = anomalies?.find((a: any) => a.pillar === 'nlp');
-  const cvAnomaly = anomalies?.find((a: any) => a.pillar === 'cv');
 
   // Severity helper styles
   const getSeverityBadge = (severity: any) => {
     switch (severity) {
       case 'critical':
         return (
-          <span className="inline-flex items-center gap-1 rounded bg-red-500/15 dark:bg-red-500/25 px-2 py-0.5 font-mono text-[10px] font-bold text-red-700 dark:text-red-300 border border-red-500/30 uppercase tracking-wider">
+          <span className="inline-flex items-center gap-1 rounded bg-app-investigate-soft px-2 py-0.5 text-[10px] font-bold text-app-investigate border border-app-investigate uppercase tracking-wider">
             <AlertTriangle className="h-3 w-3" /> Critical Anomaly
           </span>
         );
       case 'high':
         return (
-          <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 dark:bg-amber-500/25 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300 border border-amber-500/30 uppercase tracking-wider">
+          <span className="inline-flex items-center gap-1 rounded bg-app-review-soft px-2 py-0.5 text-[10px] font-bold text-app-review border border-app-review uppercase tracking-wider">
             <AlertTriangle className="h-3 w-3" /> High Risk
           </span>
         );
       case 'medium':
         return (
-          <span className="inline-flex items-center gap-1 rounded bg-yellow-500/15 dark:bg-yellow-500/25 px-2 py-0.5 font-mono text-[10px] font-bold text-yellow-800 dark:text-yellow-300 border border-yellow-500/30 uppercase tracking-wider">
+          <span className="inline-flex items-center gap-1 rounded bg-app-panel-soft px-2 py-0.5 text-[10px] font-bold text-app-ink border border-app-line uppercase tracking-wider">
             <Info className="h-3 w-3" /> Medium Warning
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 dark:bg-emerald-500/25 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 uppercase tracking-wider">
+          <span className="inline-flex items-center gap-1 rounded bg-app-safe-soft px-2 py-0.5 text-[10px] font-bold text-app-safe border border-app-safe uppercase tracking-wider">
             <CheckCircle2 className="h-3 w-3" /> Low Risk / Normal
           </span>
         );
@@ -157,19 +160,19 @@ export function ClaimDetailView({ claim: propClaim, onClose }: ClaimDetailViewPr
     switch (tier) {
       case 'investigate':
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white shadow-sm uppercase font-mono tracking-wider">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-app-investigate px-3 py-1 text-xs font-bold text-white shadow-sm uppercase tracking-wider">
             <ShieldAlert className="h-3.5 w-3.5" /> INVESTIGATE
           </span>
         );
       case 'review':
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-3 py-1 text-xs font-bold text-white shadow-sm uppercase font-mono tracking-wider">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-app-review px-3 py-1 text-xs font-bold text-white shadow-sm uppercase tracking-wider">
             <AlertTriangle className="h-3.5 w-3.5" /> REVIEW REQUIRED
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white shadow-sm uppercase font-mono tracking-wider">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-app-safe px-3 py-1 text-xs font-bold text-white shadow-sm uppercase tracking-wider">
             <ShieldCheck className="h-3.5 w-3.5" /> SAFE / CLEARED
           </span>
         );
@@ -177,22 +180,22 @@ export function ClaimDetailView({ claim: propClaim, onClose }: ClaimDetailViewPr
   };
 
   return (
-    <div className="flex flex-col h-full w-full bg-white dark:bg-[#0F172A] text-[#1E293B] dark:text-[#F1F5F9] rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] shadow-xl overflow-hidden font-sans">
+    <div className="flex flex-col h-full w-full bg-app-panel text-app-ink rounded-xl border border-app-line shadow-sm overflow-hidden font-sans">
       
       {/* ── HEADER BAR ──────────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] dark:border-[#1E293B] bg-[#F8FAFC] dark:bg-[#1E293B]/60 p-4 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-app-line bg-app-canvas p-4 sm:px-6">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0F291E] text-white font-mono text-sm font-bold shadow-md border border-[#164E33]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-app-primary-fill text-white text-sm font-bold shadow-md">
             AG
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="font-mono text-lg font-bold tracking-tight text-[#0F172A] dark:text-white">
+              <h2 className="font-mono text-lg font-bold tracking-tight text-app-ink">
                 {metadata.claimId}
               </h2>
               {getTierBadge(riskScore.tier)}
             </div>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-mono mt-0.5">
+            <p className="text-xs text-app-subtle font-mono mt-0.5">
               Policy #{metadata.policyNumber} • {metadata.policyType}
             </p>
           </div>
@@ -204,18 +207,18 @@ export function ClaimDetailView({ claim: propClaim, onClose }: ClaimDetailViewPr
               onClick={() => togglePinClaim(metadata.claimId)}
               className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors ${
                 isPinned
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
-                  : 'bg-white dark:bg-[#1E293B] border-[#CBD5E1] dark:border-[#334155] text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F1F5F9]'
+                  ? 'bg-app-review-soft border-app-review text-app-review'
+                  : 'bg-app-panel border-app-line text-app-muted hover:bg-app-canvas'
               }`}
             >
-              <Pin className={`h-3.5 w-3.5 ${isPinned ? 'fill-amber-500 text-amber-500' : ''}`} />
+              <Pin className={`h-3.5 w-3.5 ${isPinned ? 'fill-app-review text-app-review' : ''}`} />
               <span>{isPinned ? 'Pinned' : 'Pin Claim'}</span>
             </button>
           )}
           
           <button
             onClick={handleClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#CBD5E1] dark:border-[#334155] bg-white dark:bg-[#1E293B] text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-[#334155] transition-colors"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-app-line bg-app-panel text-app-subtle hover:text-app-ink hover:bg-app-canvas transition-colors"
             title="Close inspector"
           >
             <X className="h-4 w-4" />
@@ -229,106 +232,139 @@ export function ClaimDetailView({ claim: propClaim, onClose }: ClaimDetailViewPr
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           
           {/* Composite Score Card */}
-          <div className="rounded-xl border border-red-500/20 bg-red-500/5 dark:bg-red-950/20 p-4 relative overflow-hidden dark:border-red-500/30">
+          <div className="rounded-xl border border-app-investigate-soft bg-app-investigate-soft p-4 relative overflow-hidden">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                Fused Composite Risk
+              <span className="text-[11px] font-bold uppercase tracking-wider text-app-subtle">
+                Risk Score
               </span>
-              <Activity className="h-4 w-4 text-red-500" />
+              <Activity className="h-4 w-4 text-app-investigate" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono text-3xl font-extrabold text-red-600 dark:text-red-400">
+              <span className="font-mono text-3xl font-extrabold text-app-investigate">
                 {formatPercent(riskScore.composite)}
               </span>
-              <span className="text-xs font-mono text-[#64748B] dark:text-[#94A3B8]">
-                ({formatPercent(riskScore.confidence)} confidence)
-              </span>
             </div>
-            <div className="mt-2 w-full bg-[#E2E8F0] dark:bg-[#334155] h-2 rounded-full overflow-hidden">
+            <div className="mt-2 w-full bg-app-panel-soft h-2 rounded-full overflow-hidden">
               <div
-                className="h-full bg-red-600 rounded-full"
+                className="h-full bg-app-investigate rounded-full"
                 style={{ width: `${riskScore.composite * 100}%` }}
               />
             </div>
           </div>
 
           {/* Financial Liability Card */}
-          <div className="rounded-xl border border-[#E2E8F0] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#1E293B]/40 p-4">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block">
+          <div className="rounded-xl border border-app-line bg-app-panel p-4">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-app-subtle block">
               Claimed Indemnity Value
             </span>
-            <div className="mt-2 font-mono text-2xl font-bold text-[#0F172A] dark:text-white">
-              {formatInr(metadata.claimAmountUsd)}
+            <div className="mt-2 font-mono text-2xl font-bold text-app-ink">
+              {formatInr(metadata.claimAmountInr)}
             </div>
-            <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-1 font-mono">
-              Policy Liability: {formatInr(metadata.policyValueUsd)}
+            <p className="text-[11px] text-app-subtle mt-1 font-mono">
+              Estimated Coverage: {formatInr(metadata.policyValueInr)}
             </p>
           </div>
 
           {/* Crop & Peril Card */}
-          <div className="rounded-xl border border-[#E2E8F0] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#1E293B]/40 p-4">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block">
+          <div className="rounded-xl border border-app-line bg-app-panel p-4">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-app-subtle block">
               Insured Commodity & Peril
             </span>
-            <div className="mt-2 font-semibold text-sm text-[#0F172A] dark:text-white flex items-center gap-1.5">
-              <Zap className="h-4 w-4 text-amber-500" />
+            <div className="mt-2 font-semibold text-sm text-app-ink flex items-center gap-1.5">
+              <Zap className="h-4 w-4 text-app-review" />
               <span>{metadata.cropType}</span>
             </div>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">
-              Peril: <strong className="text-[#334155] dark:text-[#E2E8F0] font-medium">{metadata.perilType}</strong> ({metadata.cropYear})
+            <p className="text-xs text-app-subtle mt-1">
+              Peril: <strong className="text-app-muted font-medium">{metadata.perilType}</strong> ({metadata.cropYear})
             </p>
           </div>
 
           {/* Location & Assessor Card */}
-          <div className="rounded-xl border border-[#E2E8F0] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#1E293B]/40 p-4">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] block">
+          <div className="rounded-xl border border-app-line bg-app-panel p-4">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-app-subtle block">
               Parcel & Assessor Metadata
             </span>
-            <div className="mt-1 text-xs text-[#334155] dark:text-[#E2E8F0] space-y-1">
+            <div className="mt-1 text-xs text-app-muted space-y-1">
               <div className="flex items-center gap-1">
-                <User className="h-3.5 w-3.5 text-[#64748B]" />
+                <User className="h-3.5 w-3.5 text-app-subtle" />
                 <span className="truncate">{metadata.farmerName} ({metadata.farmerId})</span>
               </div>
-              <div className="flex items-center gap-1 text-[11px] font-mono text-[#64748B] dark:text-[#94A3B8]">
-                <MapPin className="h-3.5 w-3.5 text-[#10B981]" />
-                <span>PMFBY Farmland Parcel ({metadata.parcel.insuredAcres} ac) • District: {metadata.parcel.stateAbbrev} • Taluka: {metadata.parcel.countyFips}</span>
+              <div className="flex items-center gap-1 text-[11px] font-mono text-app-subtle">
+                <MapPin className="h-3.5 w-3.5 text-app-safe" />
+                <span>PMFBY Farmland Parcel ({metadata.parcel.insuredAcres} ac) • District: {metadata.parcel.district} • Taluka: {metadata.parcel.taluka}</span>
               </div>
             </div>
           </div>
 
         </div>
 
-        {/* ── TRI-PILLAR EXPLAINABILITY SECTION ─────────────────────────────── */}
+        {modelScores && (
+          <section className="rounded-xl border border-app-line bg-app-panel p-4">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-app-muted">Model evidence scores</h3>
+            <div className="mt-3 grid grid-cols-3 gap-3">
+              <ModelScore label="GraphSAGE" score={modelScores.gnn} />
+              <ModelScore label="NLP report" score={modelScores.nlp} />
+              <ModelScore label="CV image" score={modelScores.cv} />
+            </div>
+            <p className="mt-3 text-[10px] text-app-subtle">A missing report or image is shown as unavailable and is not treated as a zero-risk signal.</p>
+          </section>
+        )}
+
+        <section className="rounded-xl border border-app-line bg-app-panel p-4">
+          <div className="flex items-center gap-2">
+            <ImageIcon className="h-4 w-4 text-app-primary" />
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-app-muted">Claim crop image</h3>
+            <span className="rounded-full bg-app-canvas px-2 py-0.5 text-[10px] text-app-subtle">Rice / Maize reference</span>
+          </div>
+          {cropHealthLoading && <p className="mt-3 text-xs text-app-muted">Loading crop reference…</p>}
+          {cropHealthError && !cropHealthLoading && <p className="mt-3 rounded-lg bg-app-review-soft p-3 text-xs text-app-review">{cropHealthError}</p>}
+          {!cropHealthLoading && !cropHealthError && cropHealthReference && (
+            <div className="mt-3 grid gap-4 sm:grid-cols-[minmax(0,240px)_1fr]">
+              <img src={`${API_BASE_URL}${cropHealthReference.image_url}`} alt={`${cropHealthReference.crop_type} reference crop image: ${cropHealthReference.condition}`} className="aspect-[4/3] w-full rounded-lg border border-app-line object-cover" />
+              <div className="flex flex-col justify-center">
+                <p className="text-sm font-semibold text-app-ink">{cropHealthReference.crop_type} · {cropHealthReference.condition}</p>
+                <p className={`mt-1 text-xs font-medium ${cropHealthReference.status === 'Healthy' ? 'text-app-safe' : 'text-app-review'}`}>Reference class: {cropHealthReference.status}</p>
+                <p className="mt-1 text-xs text-app-muted">Claim risk: {cropHealthReference.risk_score.toFixed(1)} / 100 · reference class confidence: {Math.round(cropHealthReference.confidence * 100)}%</p>
+                <p className="mt-3 rounded-lg bg-app-canvas p-3 text-[11px] leading-5 text-app-subtle">{cropHealthReference.assignment_note}</p>
+              </div>
+            </div>
+          )}
+          {!cropHealthLoading && !cropHealthError && !cropHealthReference && selectedClaim && !['rice', 'maize'].includes(metadata.cropType.toLowerCase()) && (
+            <p className="mt-3 text-xs text-app-muted">The available reference photo collection covers Rice and Maize. This claim is for {metadata.cropType}.</p>
+          )}
+        </section>
+
+        {/* ── EXPLAINABILITY & SYMBOLIC LOGICAL PROOF ───────────────────────── */}
         <div className="space-y-6">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] dark:border-[#334155] pb-2">
-            <h3 className="font-serif text-sm font-bold uppercase tracking-wider text-[#0F172A] dark:text-white flex items-center gap-2">
-              <Layers className="h-4 w-4 text-[#10B981]" />
-              <span>Tri-Pillar Anomaly Dissection</span>
+          <div className="flex items-center justify-between border-b border-app-line pb-2">
+            <h3 className="font-heading text-sm font-bold uppercase tracking-wider text-app-ink flex items-center gap-2">
+              <Layers className="h-4 w-4 text-app-primary" />
+              <span>Network Explainability</span>
             </h3>
-            <span className="text-xs font-mono text-[#64748B] dark:text-[#94A3B8]">
-              GNN • NLP • Computer Vision Fusion Engine
+            <span className="text-xs text-app-subtle font-mono">
+              Network relationships and model evidence
             </span>
           </div>
 
           <div className="grid grid-cols-1 gap-6">
 
             {/* ═════════════════════════════════════════════════════════════════
-                PILLAR 1: GNN NETWORK ANOMALIES (Graph connections, shared adjusters)
+                PILLAR 1: NETWORK SIGNALS (Graph connections, shared adjusters)
                ═════════════════════════════════════════════════════════════════ */}
-            <div className="rounded-xl border border-forest-600/30 bg-white dark:bg-[#1E293B]/70 p-5 shadow-sm space-y-4 relative overflow-hidden">
-              <div className="absolute top-0 left-0 bottom-0 w-1.5 bg-forest-600" />
+            <div className="rounded-xl border border-app-line bg-app-panel p-5 shadow-sm space-y-4 relative overflow-hidden">
+              <div className="absolute top-0 left-0 bottom-0 w-1 bg-app-safe" />
               
               {/* Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] dark:border-[#334155]/60 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-app-line pb-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-forest-600/15 text-forest-600 dark:text-forest-400">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-app-safe-soft text-app-safe">
                     <Network className="h-4 w-4" />
                   </div>
                   <div>
-                    <h4 className="font-serif font-bold text-base text-[#0F172A] dark:text-white flex items-center gap-2">
-                      1. GNN Network Anomalies
+                    <h4 className="font-heading font-bold text-base text-app-ink flex items-center gap-2">
+                      1. Claim Network Topology Findings
                     </h4>
-                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-mono">
+                    <p className="text-xs text-app-subtle font-mono">
                       Graph Neural Topology • Shared Adjusters • Spatial Clustering
                     </p>
                   </div>
@@ -336,285 +372,83 @@ export function ClaimDetailView({ claim: propClaim, onClose }: ClaimDetailViewPr
 
                 <div className="flex items-center gap-2">
                   {gnnAnomaly && getSeverityBadge(gnnAnomaly.severity)}
-                  <span className="rounded-full bg-forest-600/10 px-2.5 py-1 text-xs font-mono font-bold text-forest-600 dark:text-forest-400">
-                    Raw Risk: {formatPercent(riskScore.pillars.gnn.raw)} (Weight: {formatPercent(riskScore.pillars.gnn.fusionWeight)})
+                  <span className="rounded-full bg-app-safe-soft px-2.5 py-1 text-xs font-mono font-bold text-app-safe">
+                    Raw Risk: {formatPercent(riskScore.pillars.gnn.raw)}
                   </span>
                 </div>
               </div>
 
-              {/* Anomaly Body & Description */}
+              {/* Anomaly Body & Technical Metric Grid */}
               {gnnAnomaly ? (
                 <div className="space-y-4">
                   <div>
-                    <h5 className="font-semibold text-sm text-[#0F172A] dark:text-white mb-1">
+                    <h5 className="font-semibold text-sm text-app-ink mb-1">
                       {gnnAnomaly.title}
                     </h5>
-                    <p className="text-xs text-[#475569] dark:text-[#CBD5E1] leading-relaxed">
+                    <p className="text-xs text-app-muted leading-relaxed">
                       {gnnAnomaly.description}
                     </p>
                   </div>
 
                   {/* High-Density Technical Metric Grid */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F8FAFC] dark:bg-[#0F172A]/60 p-3.5 rounded-lg border border-[#E2E8F0] dark:border-[#334155]/80">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-app-canvas p-3.5 rounded-lg border border-app-line">
                     <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
+                      <span className="text-[10px] font-mono uppercase text-app-subtle block">
                         Assessor Hub Flag
                       </span>
-                      <span className={`inline-flex items-center gap-1 text-xs font-bold mt-1 font-mono ${gnnAnomaly.sharedAssessorFlag ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                      <span className={`inline-flex items-center gap-1 text-xs font-bold mt-1 font-mono ${gnnAnomaly.sharedAssessorFlag ? 'text-app-investigate' : 'text-app-safe'}`}>
                         {gnnAnomaly.sharedAssessorFlag ? '⚠️ FLAGGED HUB' : '✓ Normal Load'}
                       </span>
                     </div>
 
                     <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
+                      <span className="text-[10px] font-mono uppercase text-app-subtle block">
                         District Claims (24mo)
                       </span>
-                      <span className="text-xs font-mono font-bold text-[#0F172A] dark:text-white mt-1 block">
+                      <span className="text-xs font-mono font-bold text-app-ink mt-1 block">
                         {gnnAnomaly.assessorClaimCountInCounty24Mo} Claims
                       </span>
                     </div>
 
                     <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
+                      <span className="text-[10px] font-mono uppercase text-app-subtle block">
                         Spatial Proximity
                       </span>
-                      <span className="text-xs font-mono font-bold text-[#0F172A] dark:text-white mt-1 block">
+                      <span className="text-xs font-mono font-bold text-app-ink mt-1 block">
                         {gnnAnomaly.multiClaimProximityKm} km Avg Dist
                       </span>
                     </div>
 
                     <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
-                        GNN Cluster ID
+                      <span className="text-[10px] font-mono uppercase text-app-subtle block">
+                        Zone Cluster ID
                       </span>
-                      <span className="inline-block mt-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-forest-600/15 text-forest-600 dark:text-forest-400">
+                      <span className="inline-block mt-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-app-safe-soft text-app-safe">
                         {gnnAnomaly.communityClusterId || 'N/A'}
                       </span>
                     </div>
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] italic">
-                  No structural network anomalies flagged by GNN graph analysis.
+                <p className="text-xs text-app-subtle italic">
+                  No network signal is attached to this claim.
                 </p>
               )}
             </div>
 
-            {/* ═════════════════════════════════════════════════════════════════
-                PILLAR 2: NLP TEXT-MISMATCH NOTES (Satellite vs Adjuster notes)
-               ═════════════════════════════════════════════════════════════════ */}
-            <div className="rounded-xl border border-[#0984E3]/30 bg-white dark:bg-[#1E293B]/70 p-5 shadow-sm space-y-4 relative overflow-hidden">
-              <div className="absolute top-0 left-0 bottom-0 w-1.5 bg-[#0984E3]" />
 
-              {/* Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] dark:border-[#334155]/60 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0984E3]/15 text-[#0984E3]">
-                    <FileText className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h4 className="font-serif font-bold text-base text-[#0F172A] dark:text-white flex items-center gap-2">
-                      2. NLP Text-Mismatch Notes
-                    </h4>
-                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-mono">
-                      Satellite Telemetry • Adjuster Narrative • Contradiction Analysis
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {nlpAnomaly && getSeverityBadge(nlpAnomaly.severity)}
-                  <span className="rounded-full bg-[#0984E3]/10 px-2.5 py-1 text-xs font-mono font-bold text-[#0984E3]">
-                    Not yet available
-                  </span>
-                </div>
-              </div>
-
-              {/* Anomaly Body */}
-              {nlpAnomaly ? (
-                <div className="space-y-4">
-                  <div>
-                    <h5 className="font-semibold text-sm text-[#0F172A] dark:text-white mb-1">
-                      {nlpAnomaly.title}
-                    </h5>
-                    <p className="text-xs text-[#475569] dark:text-[#CBD5E1] leading-relaxed">
-                      {nlpAnomaly.description}
-                    </p>
-                  </div>
-
-                  {/* Similarity Metric Gauge */}
-                  <div className="flex items-center justify-between bg-[#0984E3]/10 border border-[#0984E3]/20 rounded-lg p-3 text-xs">
-                    <div className="flex items-center gap-2">
-                      <Cpu className="h-4 w-4 text-[#0984E3]" />
-                      <span className="font-medium text-[#0F172A] dark:text-white">
-                        Satellite-Narrative Cosine Similarity:
-                      </span>
-                    </div>
-                    <span className="font-mono font-bold px-2 py-0.5 rounded text-xs bg-[#0984E3]/20 text-[#0984E3]">
-                      Not yet available
-                    </span>
-                  </div>
-
-                  {/* Dual Column Text Contradictions Comparison */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    
-                    {/* Adjuster Report Contradictions */}
-                    <div className="rounded-lg border border-red-500/20 bg-red-50/50 dark:bg-red-950/20 p-3.5 space-y-2">
-                      <span className="text-[11px] font-mono font-bold text-red-700 dark:text-red-400 uppercase tracking-wider flex items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5" /> Adjuster Narrative Contradictions
-                      </span>
-                      <ul className="space-y-1.5">
-                        {nlpAnomaly.adjusterContradictions?.map((phrase: any, idx: number) => (
-                          <li key={idx} className="text-xs text-[#334155] dark:text-[#E2E8F0] flex items-start gap-1.5 font-sans">
-                            <span className="text-red-500 font-bold">•</span>
-                            <span className="italic">"{phrase}"</span>
-                          </li>
-                        )) ?? <li className="text-xs text-[#64748B]">No contradictions listed</li>}
-                      </ul>
-                    </div>
-
-                    {/* Satellite Telemetry Facts */}
-                    <div className="rounded-lg border border-emerald-500/20 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-2">
-                      <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                        <Globe className="h-3.5 w-3.5" /> Satellite Telemetry Evidence (Sentinel-2 / MODIS)
-                      </span>
-                      <ul className="space-y-1.5">
-                        {nlpAnomaly.satelliteKeyPhrases?.map((phrase: any, idx: number) => (
-                          <li key={idx} className="text-xs text-[#334155] dark:text-[#E2E8F0] flex items-start gap-1.5 font-mono">
-                            <span className="text-emerald-500 font-bold">✓</span>
-                            <span>{phrase}</span>
-                          </li>
-                        )) ?? <li className="text-xs text-[#64748B]">No telemetry data listed</li>}
-                      </ul>
-                    </div>
-
-                  </div>
-
-                  {/* Entity Mismatches Table */}
-                  {nlpAnomaly.entityMismatches && nlpAnomaly.entityMismatches.length > 0 && (
-                    <div className="rounded-lg border border-[#E2E8F0] dark:border-[#334155] overflow-hidden">
-                      <div className="bg-[#F8FAFC] dark:bg-[#0F172A] px-3.5 py-2 text-[11px] font-mono font-bold uppercase text-[#64748B] border-b border-[#E2E8F0] dark:border-[#334155]">
-                        Entity Discrepancy Matrix
-                      </div>
-                      <div className="divide-y divide-[#E2E8F0] dark:divide-[#334155] text-xs">
-                        {nlpAnomaly.entityMismatches.map((item: any, idx: number) => (
-                          <div key={idx} className="p-3 grid grid-cols-3 gap-2">
-                            <span className="font-mono font-semibold text-[#0F172A] dark:text-white">{item.field}</span>
-                            <span className="text-red-600 dark:text-red-400 font-mono">Claimed: {item.claimValue}</span>
-                            <span className="text-[#475569] dark:text-[#CBD5E1]">Narrative: {item.narrativeValue}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                </div>
-              ) : (
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] italic">
-                  No text discrepancies detected between satellite telemetry and adjuster notes.
-                </p>
-              )}
-            </div>
-
-            {/* ═════════════════════════════════════════════════════════════════
-                PILLAR 3: CV IMAGE-MISMATCH NOTES (EXIF metadata, ELA tampering)
-               ═════════════════════════════════════════════════════════════════ */}
-            <div className="rounded-xl border border-[#E17055]/30 bg-white dark:bg-[#1E293B]/70 p-5 shadow-sm space-y-4 relative overflow-hidden">
-              <div className="absolute top-0 left-0 bottom-0 w-1.5 bg-[#E17055]" />
-
-              {/* Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] dark:border-[#334155]/60 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E17055]/15 text-[#E17055]">
-                    <Camera className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h4 className="font-serif font-bold text-base text-[#0F172A] dark:text-white flex items-center gap-2">
-                      3. CV Image-Mismatch Notes
-                    </h4>
-                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-mono">
-                      EXIF Metadata Analysis • Error-Level Analysis (ELA) • Image Reuse
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {cvAnomaly && getSeverityBadge(cvAnomaly.severity)}
-                  <span className="rounded-full bg-[#E17055]/10 px-2.5 py-1 text-xs font-mono font-bold text-[#E17055]">
-                    Not yet available
-                  </span>
-                </div>
-              </div>
-
-              {/* Anomaly Body */}
-              {cvAnomaly ? (
-                <div className="space-y-4">
-                  <div>
-                    <h5 className="font-semibold text-sm text-[#0F172A] dark:text-white mb-1">
-                      {cvAnomaly.title}
-                    </h5>
-                    <p className="text-xs text-[#475569] dark:text-[#CBD5E1] leading-relaxed">
-                      {cvAnomaly.description}
-                    </p>
-                  </div>
-
-                  {/* Technical Image Metrics Grid */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F8FAFC] dark:bg-[#0F172A]/60 p-3.5 rounded-lg border border-[#E2E8F0] dark:border-[#334155]/80">
-                    <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
-                        EXIF Metadata Integrity
-                      </span>
-                      <span className="text-xs font-mono font-bold mt-1 block text-[#64748B] dark:text-[#94A3B8]">
-                        Not yet available
-                      </span>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
-                        GPS Centroid Discrepancy
-                      </span>
-                      <span className="text-xs font-mono font-bold mt-1 block text-[#64748B] dark:text-[#94A3B8]">
-                        Not yet available
-                      </span>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
-                        ELA Manipulation Score
-                      </span>
-                      <span className="text-xs font-mono font-bold text-[#64748B] dark:text-[#94A3B8] mt-1 block">
-                        Not yet available
-                      </span>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] font-mono uppercase text-[#64748B] dark:text-[#94A3B8] block">
-                        Reused Image Detection
-                      </span>
-                      <span className="text-xs font-mono font-bold text-[#64748B] dark:text-[#94A3B8] mt-1 block">
-                        Not yet available
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] italic">
-                  No image metadata or visual manipulation anomalies flagged.
-                </p>
-              )}
-            </div>
 
           </div>
         </div>
 
         {/* ── INVESTIGATOR FIELD NOTES & AUDIT TRAIL ────────────────────────── */}
-        <div className="rounded-xl border border-[#E2E8F0] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#1E293B]/40 p-5 space-y-3">
+        <div className="rounded-xl border border-app-line bg-app-canvas p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h4 className="font-serif text-xs font-bold uppercase tracking-wider text-[#0F172A] dark:text-white flex items-center gap-2">
-              <FileSpreadsheet className="h-4 w-4 text-[#10B981]" />
+            <h4 className="font-heading text-xs font-bold uppercase tracking-wider text-app-ink flex items-center gap-2">
+              <FileSpreadsheet className="h-4 w-4 text-app-safe" />
               <span>SIU Investigator Field Notes</span>
             </h4>
-            <span className="text-[11px] font-mono text-[#64748B] dark:text-[#94A3B8]">
+            <span className="text-[11px] font-mono text-app-subtle">
               Analyzed: {new Date(lastAnalyzedAt).toLocaleString()}
             </span>
           </div>
@@ -623,17 +457,26 @@ export function ClaimDetailView({ claim: propClaim, onClose }: ClaimDetailViewPr
             rows={3}
             value={investigatorNotes ?? ''}
             onChange={(e) => setInvestigatorNotes && setInvestigatorNotes(metadata.claimId, e.target.value)}
-            placeholder="Record SIU field verification findings, NOAA radar cross-checks, or referral notes..."
-            className="w-full rounded-lg border border-[#CBD5E1] dark:border-[#334155] bg-white dark:bg-[#0F172A] p-3 text-xs text-[#0F172A] dark:text-white placeholder-[#94A3B8] focus:border-[#10B981] focus:ring-1 focus:ring-[#10B981] focus:outline-none transition-all font-sans"
+            placeholder="Record SIU field verification findings, network cross-checks, or referral notes..."
+            className="w-full rounded-lg border border-app-line bg-app-panel p-3 text-xs text-app-ink placeholder-app-subtle focus:border-app-safe focus:ring-1 focus:ring-app-primary focus:outline-none transition-all font-sans"
           />
 
-          <div className="flex items-center justify-between text-[11px] text-[#64748B] dark:text-[#94A3B8] font-mono pt-1">
-            <span>Audit Trail Engine: AgriGuard Fusion v4.2</span>
+          <div className="flex items-center justify-between text-[11px] text-app-subtle font-mono pt-1">
+            <span>Audit Trail Engine: AgriGuard Risk Scores</span>
             <span>CLU: {metadata.parcel.cluTractId}</span>
           </div>
         </div>
 
       </div>
+    </div>
+  );
+}
+
+function ModelScore({ label, score }: { label: string; score: number | null }) {
+  return (
+    <div className="rounded-lg bg-app-canvas p-3">
+      <p className="text-[10px] uppercase tracking-wide text-app-subtle">{label}</p>
+      <p className="mt-1 font-mono text-base font-semibold text-app-ink">{score === null ? 'Unavailable' : `${score.toFixed(1)} / 100`}</p>
     </div>
   );
 }
