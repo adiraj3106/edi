@@ -29,6 +29,7 @@ import time
 import zipfile
 import shutil
 import numpy as np
+from functools import lru_cache
 from pathlib import Path
 from typing import List
 import pandas as pd
@@ -92,6 +93,7 @@ app = FastAPI(
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PMFBY_DATA_PATH = Path(__file__).resolve().parent / "data" / "pmfby-district-level.csv"
 DATASET_UPLOAD_ROOT = Path(__file__).resolve().parent / "uploads"
 PIPELINE_SCRIPT = PROJECT_ROOT / "agriguard_gnn_build" / "train_final.py"
 ACTIVE_DATASET: dict = {
@@ -395,6 +397,105 @@ def get_dataset_status():
     return {
         **ACTIVE_DATASET,
         "claims_count": len(MOCK_CLAIMS_RAW),
+    }
+
+
+@lru_cache(maxsize=1)
+def _load_pmfby_district_data() -> pd.DataFrame:
+    """Load the bundled public PMFBY district aggregates once per API process."""
+    if not PMFBY_DATA_PATH.is_file():
+        raise HTTPException(status_code=503, detail="The PMFBY district dataset is not installed.")
+    try:
+        frame = pd.read_csv(PMFBY_DATA_PATH, dtype={"state_code": str, "district_code": str})
+    except (OSError, pd.errors.ParserError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="The PMFBY district dataset could not be read.") from exc
+
+    required = {"year", "season", "scheme", "state_name", "district_name", "farmer_count",
+                "loanee", "non_loanee", "area_insured", "sum_insured", "gross_premium",
+                "male", "female", "transgender"}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise HTTPException(status_code=500, detail=f"The PMFBY dataset is missing columns: {', '.join(sorted(missing))}.")
+    return frame
+
+
+@app.get("/public-data/pmfby/districts", tags=["Public Data"])
+def get_pmfby_district_data(
+    state: str | None = None,
+    year: int | None = None,
+    season: str | None = None,
+    scheme: str | None = None,
+    search: str | None = None,
+    offset: int = 0,
+    limit: int = 25,
+):
+    """Filter public PMFBY district aggregates; these rows are not farmer profiles."""
+    full = _load_pmfby_district_data()
+    frame = full.copy()
+    if state and state.casefold() != "all":
+        frame = frame.loc[frame["state_name"].astype(str).str.casefold() == state.casefold()]
+    if year is not None:
+        frame = frame.loc[pd.to_numeric(frame["year"], errors="coerce") == year]
+    if season and season.casefold() != "all":
+        frame = frame.loc[frame["season"].astype(str).str.casefold() == season.casefold()]
+    if scheme and scheme.casefold() != "all":
+        frame = frame.loc[frame["scheme"].astype(str).str.casefold() == scheme.casefold()]
+    if search and search.strip():
+        needle = search.strip().casefold()
+        matches = frame["district_name"].astype(str).str.casefold().str.contains(needle, regex=False) | frame["state_name"].astype(str).str.casefold().str.contains(needle, regex=False)
+        frame = frame.loc[matches]
+
+    numeric_columns = ["farmer_count", "loanee", "non_loanee", "area_insured", "sum_insured", "gross_premium"]
+    for column in numeric_columns:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce").fillna(0)
+    ordered = frame.sort_values(["year", "state_name", "district_name", "season", "scheme"], ascending=[False, True, True, True, True])
+    safe_limit = max(1, min(int(limit), 100))
+    safe_offset = max(0, int(offset))
+
+    top_districts = (
+        frame.groupby("district_name", as_index=False)["farmer_count"].sum()
+        .sort_values("farmer_count", ascending=False).head(8)
+    )
+    summary = {
+        "district_records": int(len(frame)),
+        "reported_farmer_count_total": int(round(float(frame["farmer_count"].sum()))),
+        "loanee_applications_total": int(round(float(frame["loanee"].sum()))),
+        "non_loanee_applications_total": int(round(float(frame["non_loanee"].sum()))),
+        "area_insured_thousand_hectares": round(float(pd.to_numeric(frame["area_insured"], errors="coerce").fillna(0).sum()), 2),
+        "sum_insured_lakh": round(float(pd.to_numeric(frame["sum_insured"], errors="coerce").fillna(0).sum()), 2),
+        "gross_premium_lakh": round(float(pd.to_numeric(frame["gross_premium"], errors="coerce").fillna(0).sum()), 2),
+        "top_districts": [{"district": str(row.district_name), "reported_farmer_count": int(round(float(row.farmer_count)))} for row in top_districts.itertuples(index=False)],
+    }
+    records = ordered.iloc[safe_offset:safe_offset + safe_limit].astype(object).where(pd.notna(ordered.iloc[safe_offset:safe_offset + safe_limit]), None).to_dict(orient="records")
+    for record in records:
+        for key, value in record.items():
+            if isinstance(value, np.generic):
+                record[key] = value.item()
+            elif pd.isna(value):
+                record[key] = None
+
+    return {
+        "source": {
+            "dataset": "PMFBY District Level",
+            "agency": "Ministry of Agriculture & Farmers Welfare",
+            "url": "https://pmfby.gov.in/adminStatistics/dashboard",
+            "retrieved_at": "2023-03-29",
+            "granularity": "District × year × season × scheme",
+            "coverage_years": sorted({int(value) for value in pd.to_numeric(full["year"], errors="coerce").dropna().unique()}),
+            "states": sorted(full["state_name"].dropna().astype(str).unique().tolist()),
+            "seasons": sorted(full["season"].dropna().astype(str).unique().tolist()),
+            "schemes": sorted(full["scheme"].dropna().astype(str).unique().tolist()),
+            "records_are_aggregates": True,
+            "has_individual_farmer_ids": False,
+            "has_farmer_images": False,
+            "farmer_count_note": "The CSV provides a farmer_count field; the supplied codebook labels its unit inconsistently. Values are shown as reported and are not deduplicated people.",
+        },
+        "filters": {"state": state or "All", "year": year, "season": season or "All", "scheme": scheme or "All", "search": search or ""},
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "total": int(len(ordered)),
+        "summary": summary,
+        "records": records,
     }
 
 

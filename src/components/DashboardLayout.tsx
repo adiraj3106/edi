@@ -28,6 +28,7 @@ import {
   Sun,
   Moon,
   Upload,
+  Database,
   Leaf,
   Image as ImageIcon,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import { NetworkGraphPanel } from './NetworkGraphPanel';
 import { AnalyticsPanel } from './AnalyticsPanel';
 import { DatasetImportPanel } from './DatasetImportPanel';
 import { CropHealthDemoPanel } from './CropHealthDemoPanel';
+import { FarmerDataPanel } from './FarmerDataPanel';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
@@ -67,7 +69,7 @@ export function DashboardLayout() {
     refetchClaims,
   } = useClaims();
 
-  const [activeTab, setActiveTab] = useState<'claims' | 'analytics' | 'network' | 'import' | 'cvHealth'>('claims');
+  const [activeTab, setActiveTab] = useState<'claims' | 'analytics' | 'network' | 'import' | 'cvHealth' | 'farmerData'>('claims');
   const [cropHealthReference, setCropHealthReference] = useState<CropHealthReference | null>(null);
   const [cropHealthLoading, setCropHealthLoading] = useState(false);
   const [cropHealthError, setCropHealthError] = useState('');
@@ -243,6 +245,18 @@ export function DashboardLayout() {
               {!sidebarCollapsed && <span className="dashboard-sidebar-label">Import Dataset</span>}
             </button>
 
+            <button
+              onClick={() => { setActiveTab('farmerData'); selectClaim(null); toggleDetailPanel(false); toggleNetworkPanel(false); }}
+              className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[12px] font-medium transition-colors ${
+                activeTab === 'farmerData'
+                  ? 'bg-white/10 text-white shadow-sm ring-1 ring-white/10'
+                  : 'text-white/65 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Database size={16} className={activeTab === 'farmerData' ? 'text-[#B8E3C2]' : 'text-[#ABD9BD]'} />
+              {!sidebarCollapsed && <span className="dashboard-sidebar-label">Farmer Data</span>}
+            </button>
+
           </nav>
 
           {/* Quick Metrics Summary Sidebar Widget */}
@@ -370,7 +384,9 @@ export function DashboardLayout() {
           </div>
         </header>
 
-        {activeTab === 'analytics' ? <AnalyticsPanel claims={filteredClaims} /> : activeTab === 'cvHealth' ? (
+        {activeTab === 'farmerData' ? (
+          <FarmerDataPanel claims={state.claims} onOpenClaim={(claimId) => { setActiveTab('claims'); selectClaim(claimId); }} />
+        ) : activeTab === 'analytics' ? <AnalyticsPanel claims={filteredClaims} /> : activeTab === 'cvHealth' ? (
           <CropHealthDemoPanel />
         ) : activeTab === 'import' ? (
           <DatasetImportPanel onOpenDashboard={() => { void openImportedPortfolio(); }} />
