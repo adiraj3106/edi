@@ -119,7 +119,11 @@ export function FarmerDataPanel({ claims, onOpenClaim }: { claims: AgriGuardClai
         claims: groupClaims.sort((a, b) => b.riskScore.composite - a.riskScore.composite),
         avgRisk: groupClaims.reduce((sum, claim) => sum + claim.riskScore.composite, 0) / groupClaims.length,
       };
-    }).sort((a, b) => b.claims.length - a.claims.length || a.name.localeCompare(b.name));
+    }).sort((a, b) => {
+      const aHasRiceMaizeImage = a.claims.some((claim) => claim.modelScores?.cv != null && ['rice', 'maize'].includes(claim.metadata.cropType.toLowerCase()));
+      const bHasRiceMaizeImage = b.claims.some((claim) => claim.modelScores?.cv != null && ['rice', 'maize'].includes(claim.metadata.cropType.toLowerCase()));
+      return Number(bHasRiceMaizeImage) - Number(aHasRiceMaizeImage) || b.claims.length - a.claims.length || a.name.localeCompare(b.name);
+    });
   }, [claims]);
 
   return (
